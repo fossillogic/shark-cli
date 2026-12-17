@@ -11,7 +11,20 @@
  * Copyright (C) 2024 Fossil Logic. All rights reserved.
  * -----------------------------------------------------------------------------
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "fossil/code/merge.h"
+
+#ifndef _WIN32
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+#ifndef O_DIRECTORY
+#define O_DIRECTORY 0
+#endif
+#endif
 
 /*
  * -----------------------------------------------------------------------------
@@ -34,6 +47,9 @@
 #include <shellapi.h>
 #else
 #define FOSSIL_MERGE_PATHSEP '/'
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -182,6 +198,142 @@ static const char *fossil_merge_basename_ptr(const char *path)
     return base;
 }
 
+#ifndef _WIN32
+/* Resolve each parent from a pinned directory descriptor; never follow links. */
+static int fossil_merge_open_parent(const char *path, char **storage,
+                                    char **leaf)
+{
+    size_t len;
+    char *copy;
+    char *part;
+    int dirfd;
+
+    if (!path || !*path)
+        return -1;
+    len = fossil_io_cstring_length(path);
+    copy = (char *)fossil_sys_memory_alloc(len + 1);
+    if (!copy)
+        return -1;
+    memcpy(copy, path, len + 1);
+    dirfd = copy[0] == '/' ? open("/", O_RDONLY | O_DIRECTORY) :
+                            open(".", O_RDONLY | O_DIRECTORY);
+    if (dirfd < 0) {
+        fossil_merge_free(copy);
+        return -1;
+    }
+
+    part = copy;
+    if (*part == '/')
+        ++part;
+    for (;;) {
+        char *end = part;
+        int nextfd;
+        while (*end && *end != '/')
+            ++end;
+        if (*end == '/') {
+            *end = '\0';
+            if (*part && strcmp(part, ".") != 0) {
+                if (strcmp(part, "..") == 0)
+                    nextfd = openat(dirfd, "..", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+                else
+                    nextfd = openat(dirfd, part,
+                                    O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+                if (nextfd < 0) {
+                    close(dirfd);
+                    fossil_merge_free(copy);
+                    return -1;
+                }
+                close(dirfd);
+                dirfd = nextfd;
+            }
+            part = end + 1;
+            while (*part == '/')
+                ++part;
+            continue;
+        }
+        if (!*part || strcmp(part, ".") == 0 || strcmp(part, "..") == 0) {
+            close(dirfd);
+            fossil_merge_free(copy);
+            return -1;
+        }
+        *storage = copy;
+        *leaf = part;
+        return dirfd;
+    }
+}
+
+static int fossil_merge_copy_nofollow(const char *src, const char *dst)
+{
+    char *src_storage = NULL;
+    char *src_leaf = NULL;
+    char *dst_storage = NULL;
+    char *dst_leaf = NULL;
+    struct stat src_stat;
+    struct stat dst_stat;
+    unsigned char buffer[16384];
+    int src_parent = -1;
+    int dst_parent = -1;
+    int src_fd = -1;
+    int dst_fd = -1;
+    int rc = -1;
+
+    src_parent = fossil_merge_open_parent(src, &src_storage, &src_leaf);
+    dst_parent = fossil_merge_open_parent(dst, &dst_storage, &dst_leaf);
+    if (src_parent >= 0 && dst_parent >= 0) {
+        src_fd = openat(src_parent, src_leaf, O_RDONLY | O_NOFOLLOW);
+        if (src_fd >= 0 && fstat(src_fd, &src_stat) == 0 &&
+            S_ISREG(src_stat.st_mode)) {
+            dst_fd = openat(dst_parent, dst_leaf,
+                            O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW,
+                            src_stat.st_mode & 0777);
+            if (dst_fd >= 0 && fstat(dst_fd, &dst_stat) == 0 &&
+                S_ISREG(dst_stat.st_mode) &&
+                (src_stat.st_dev != dst_stat.st_dev ||
+                 src_stat.st_ino != dst_stat.st_ino)) {
+                int copying = 1;
+
+                while (copying) {
+                    ssize_t got = read(src_fd, buffer, sizeof(buffer));
+                    if (got < 0) {
+                        if (errno != EINTR)
+                            copying = 0;
+                    } else if (got == 0) {
+                        rc = 0;
+                        copying = 0;
+                    } else {
+                        size_t offset = 0;
+                        while (copying && offset < (size_t)got) {
+                            ssize_t put = write(dst_fd, buffer + offset,
+                                                (size_t)got - offset);
+                            if (put < 0) {
+                                if (errno != EINTR)
+                                    copying = 0;
+                            } else if (put == 0) {
+                                copying = 0;
+                            } else {
+                                offset += (size_t)put;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (src_fd >= 0)
+        close(src_fd);
+    if (dst_fd >= 0)
+        close(dst_fd);
+    if (src_parent >= 0)
+        close(src_parent);
+    if (dst_parent >= 0)
+        close(dst_parent);
+    fossil_merge_free(src_storage);
+    fossil_merge_free(dst_storage);
+    return rc;
+}
+#endif
+
 static int fossil_merge_backup_path(const char *path)
 {
     size_t n = fossil_io_cstring_length(path) + 5;
@@ -192,10 +344,13 @@ static int fossil_merge_backup_path(const char *path)
         return -1;
 
     snprintf(bak, n, "%s.bak", path);
+#ifdef _WIN32
     if (fossil_merge_exists(bak))
         (void)fossil_io_filesys_remove(bak, true);
-
     rc = fossil_io_filesys_copy(path, bak, true);
+#else
+    rc = fossil_merge_copy_nofollow(path, bak);
+#endif
     fossil_merge_free(bak);
     return rc;
 }
@@ -232,7 +387,11 @@ static int fossil_merge_copy_into(const char *src, const char *dst,
 {
     if (ctx->progress)
         FOSSIL_MERGE_PRINTF(ctx, "{cyan}merge: copy %s -> %s{reset}\n", src, dst);
+#ifdef _WIN32
     return fossil_io_filesys_copy(src, dst, true);
+#else
+    return fossil_merge_copy_nofollow(src, dst);
+#endif
 }
 
 /* -------------------------------------------------------------------------- */

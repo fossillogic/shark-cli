@@ -22,8 +22,8 @@
  * Copyright (C) 2014-2025 Fossil Logic. All rights reserved.
  * -----------------------------------------------------------------------------
  */
-#ifndef FOSSIL_APP_COMMAND_SPLITE_H
-#define FOSSIL_APP_COMMAND_SPLITE_H
+#ifndef FOSSIL_APP_COMMAND_SPLIT_H
+#define FOSSIL_APP_COMMAND_SPLIT_H
 
 #include "common.h"
 

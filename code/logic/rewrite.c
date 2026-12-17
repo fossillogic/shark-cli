@@ -90,7 +90,8 @@ int fossil_command_rewrite(int is_test, int help, int append, int backup,
             } else {
                 exists = fossil_io_filesys_exists(output->base.path);
                 if (exists < 0 || (exists > 0 &&
-                    fossil_io_filesys_copy(output->base.path, backup_path, true) < 0)) {
+                    /* Do not overwrite an existing backup path: it may be a symlink. */
+                    fossil_io_filesys_copy(output->base.path, backup_path, false) < 0)) {
                     if (!is_test)
                         fossil_io_printf("{bold}{red}rewrite:{reset} failed to create backup\n");
                     status = 1;

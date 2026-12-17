@@ -7,9 +7,9 @@ app_lib = static_library('shark-code',
     
         # command logic source
         'archive.c', 'copy.c', 'create.c', 'delete.c',
-        'dequeue.c', 'help.c', 'merge.c',
+        'deque.c', 'help.c', 'merge.c',
         'move.c', 'remove.c', 'rename.c', 'rewrite.c', 'search.c',
-        'show.c', 'splite.c', 'swap.c', 'undo.c'
+        'show.c', 'split.c', 'swap.c', 'undo.c'
     ),
     install: true,
     dependencies: [code_deps],

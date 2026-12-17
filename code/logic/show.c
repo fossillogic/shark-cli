@@ -27,14 +27,6 @@
 #include <strings.h>
 #endif
 
-#ifndef FOSSIL_FILESYS_PATHSEP
-#ifdef _WIN32
-#define FOSSIL_FILESYS_PATHSEP '\\'
-#else
-#define FOSSIL_FILESYS_PATHSEP '/'
-#endif
-#endif
-
 #define SHOW_MAX_DEPTH 1024
 
 typedef struct {

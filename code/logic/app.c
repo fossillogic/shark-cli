@@ -77,7 +77,7 @@ void show_commands(char *app_name)
     fossil_io_printf("{cyan}  rewrite     Rewrite file content{reset}\n");
     fossil_io_printf("{cyan}              Short: -h, -a, -b, -f, -e, -p{reset}\n");
     fossil_io_printf("{cyan}              Long: --help, --testing, --append, --backup, --force, --encoding, --permissions{reset}\n");
-    fossil_io_printf("{cyan}  splite      Split files or directories{reset}\n");
+    fossil_io_printf("{cyan}  split      Split files or directories{reset}\n");
     fossil_io_printf("{cyan}              Short: -h, -l, -n, -b, -p, -r{reset}\n");
     fossil_io_printf("{cyan}              Long: --help, --testing, --lines, --number, --bytes, --prefix, --recursive{reset}\n");
     exit(FOSSIL_IO_SUCCESS);
@@ -109,6 +109,84 @@ static const char *option_value(int argc, char **argv, int *index)
     return argv[*index];
 }
 
+static int check_dangerous_targets(int argc, char **argv, int command_index, int *force)
+{
+    const char *paths[8];
+    int path_count = 0;
+
+    for (int i = command_index + 1; i < argc; ++i)
+    {
+        if (argv[i] == NULL)
+            continue;
+
+        if (arg_is(argv[i], "-f", "--force"))
+        {
+            *force = 1;
+        }
+        else if (arg_is(argv[i], "-o", "--older-than") ||
+                 arg_is(argv[i], "-l", "--larger-than") ||
+                 arg_is(argv[i], "-m", "--match") ||
+                 arg_is(argv[i], "-s", "--size") ||
+                 arg_is(argv[i], "-T", "--type") ||
+                 arg_is(argv[i], "-d", "--depth") ||
+                 arg_is(argv[i], "-x", "--exclude") ||
+                 arg_is(argv[i], "-I", "--include") ||
+                 arg_is(argv[i], "-t", "--temp") ||
+                 arg_is(argv[i], "-s", "--strategy") ||
+                 arg_is(argv[i], "-n", "--name") ||
+                 arg_is(argv[i], "-c", "--content") ||
+                 arg_is(argv[i], "-f", "--file") ||
+                 arg_is(argv[i], "-C", "--compress") ||
+                 arg_is(argv[i], "-m", "--min-size") ||
+                 arg_is(argv[i], "-e", "--encoding") ||
+                 arg_is(argv[i], "-l", "--lines") ||
+                 arg_is(argv[i], "-b", "--bytes") ||
+                 arg_is(argv[i], "-p", "--prefix") ||
+                 arg_is(argv[i], "-m", "--mode"))
+        {
+            if (i + 1 < argc)
+                ++i;
+        }
+        else if (argv[i][0] != '-' && path_count < 8)
+        {
+            paths[path_count++] = argv[i];
+        }
+        else if (argv[i][0] != '-')
+        {
+            fossil_io_printf("{red}Operation blocked: too many target paths to analyze safely.{reset}\n");
+            return 0;
+        }
+    }
+
+    if (path_count == 0)
+        return 1;
+
+    fossil_ti_danger_report_t report = {0};
+    fossil_it_magic_danger_report(paths, path_count, &report);
+    if (report.warning_required)
+    {
+        fossil_io_printf("{yellow}Warning: target paths have elevated filesystem risk (level %d).{reset}\n",
+                         (int)report.overall_level);
+        for (int i = 0; i < report.item_count; ++i)
+        {
+            const fossil_ti_danger_item_t *item = &report.items[i];
+            if (item->level >= FOSSIL_TI_DANGER_HIGH)
+                fossil_io_printf("{yellow}  %s: danger level %d%s%s%s{reset}\n",
+                                 item->target_path, (int)item->level,
+                                 item->contains_vcs ? ", contains VCS data" : "",
+                                 item->contains_secrets ? ", contains secrets" : "",
+                                 item->contains_code ? ", contains code" : "");
+        }
+    }
+
+    if (report.block_recommended)
+    {
+        fossil_io_printf("{red}Operation blocked by filesystem danger analysis; --force cannot override protected-path safety checks.{reset}\n");
+        return 0;
+    }
+    return 1;
+}
+
 // main entry point for the application
 
 bool app_entry(int argc, char **argv)
@@ -116,7 +194,7 @@ bool app_entry(int argc, char **argv)
     const char *valid_commands[] = {
         "help", "show", "copy", "move", "swap", "delete", "create", "merge",
         "search", "archive", "dedupe", "undo", "rename",
-        "remove", "rewrite", "splite",
+        "remove", "rewrite", "split",
         "--help", "--version", "--name", "--verbose", "--color", "--clear"};
     const int num_commands = sizeof(valid_commands) / sizeof(valid_commands[0]);
 
@@ -167,7 +245,7 @@ bool app_entry(int argc, char **argv)
                  arg_is(argv[i], NULL, "dedupe") || arg_is(argv[i], NULL, "undo") ||
                  arg_is(argv[i], NULL, "rename") ||
                  arg_is(argv[i], NULL, "remove") || arg_is(argv[i], NULL, "rewrite") ||
-                 arg_is(argv[i], NULL, "splite"))
+                 arg_is(argv[i], NULL, "split"))
         {
             const char *command = argv[i];
 
@@ -250,6 +328,8 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-I", "--include"))
                         include = option_value(argc, argv, &j);
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_copy(testing, help, recursive, update, parents, checksum, progress, interactive, force, exclude, include);
             }
             else if (arg_is(command, NULL, "move"))
@@ -275,6 +355,8 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-x", "--exclude"))
                         exclude = option_value(argc, argv, &j);
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_move(testing, help, force, interactive, backup, atomic, progress, exclude);
             }
             else if (arg_is(command, NULL, "swap"))
@@ -300,6 +382,8 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-n", "--no-cross-device"))
                         no_cross = 1;
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_swap(testing, help, force, interactive, backup, atomic, temp, no_cross);
             }
             else if (arg_is(command, NULL, "delete"))
@@ -331,6 +415,8 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-e", "--empty"))
                         empty = 1;
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_delete(testing, help, recursive, force, interactive, trash, wipe, shred, older, larger, empty);
             }
             else if (arg_is(command, NULL, "create"))
@@ -375,6 +461,8 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-x", "--exclude"))
                         exclude = option_value(argc, argv, &j);
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_merge(testing, help, force, interactive, backup, strategy, progress, exclude);
             }
             else if (arg_is(command, NULL, "search"))
@@ -502,6 +590,8 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-n", "--dry-run"))
                         dry = 1;
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_rename(testing, help, force, interactive, backup, dry);
             }
             else if (arg_is(command, NULL, "remove"))
@@ -529,6 +619,8 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-e", "--empty"))
                         empty = 1;
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_remove(testing, help, recursive, force, interactive, trash, wipe, larger, empty);
             }
             else if (arg_is(command, NULL, "rewrite"))
@@ -552,9 +644,11 @@ bool app_entry(int argc, char **argv)
                     else if (arg_is(argv[j], "-p", "--permissions"))
                         permissions = 1;
                 }
+                if (!check_dangerous_targets(argc, argv, i, &force))
+                    return false;
                 fossil_command_rewrite(testing, help, append, backup, force, encoding, permissions);
             }
-            else if (arg_is(command, NULL, "splite"))
+            else if (arg_is(command, NULL, "split"))
             {
                 const char *lines = NULL, *bytes = NULL, *prefix = NULL;
                 int testing = 0, number = 0, recursive = 0, help = 0;
@@ -583,10 +677,23 @@ bool app_entry(int argc, char **argv)
         {
             fossil_ti_reason_t reason = {0};
             const char *suggested = fossil_it_magic_suggest_command(argv[i], valid_commands, num_commands, &reason);
+            fossil_ti_autorecovery_t recovery = {0};
+            fossil_it_magic_autorecovery_token(argv[i], valid_commands, num_commands, &recovery);
             if (suggested)
-                fossil_io_printf("{red}Unknown command: %s{reset}\n{yellow}Did you mean: %s?{reset}\n", argv[i], suggested);
+                fossil_io_printf("{red}Unknown command: %s{reset}\n{yellow}Did you mean: %s? (confidence %.2f){reset}\n",
+                                 argv[i], suggested, recovery.first_best_confidence);
             else
+            {
                 fossil_io_printf("{red}Unknown command: %s{reset}\n", argv[i]);
+                if (access(argv[i], F_OK) != 0)
+                {
+                    fossil_ti_path_suggestion_set_t paths = {0};
+                    fossil_it_magic_path_suggest(argv[i], ".", &paths);
+                    for (int j = 0; j < paths.count && j < 3; ++j)
+                        fossil_io_printf("{yellow}Possible path: %s (similarity %.2f){reset}\n",
+                                         paths.list[j].candidate_path, paths.list[j].similarity_score);
+                }
+            }
             return false;
         }
     }

@@ -13,16 +13,11 @@
  */
 #include "fossil/code/archive.h"
 
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#ifndef FOSSIL_FILESYS_PATHSEP
-#ifdef _WIN32
-#define FOSSIL_FILESYS_PATHSEP '\\'
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
 #else
-#define FOSSIL_FILESYS_PATHSEP '/'
-#endif
+#include <windows.h>
 #endif
 
 static void archive_print_help(int is_test) {
@@ -158,24 +153,11 @@ int fossil_command_archive(int is_test, int help, int create, int extract,
     }
 
     if (extract) {
-        fossil_io_archive_t *archive;
-        fossil_io_archive_type_t type = archive_type_from_path(archive_path);
-
-        if (progress)
-            fossil_io_puts("Extracting archive...");
-        archive = fossil_io_archive_open(archive_path, type, FOSSIL_IO_ARCHIVE_READ,
-                                         FOSSIL_IO_COMPRESSION_NONE);
-        if (!archive) {
-            fossil_io_fprintf(FOSSIL_STDERR, "archive: unable to open archive\n");
-            return 1;
-        }
-        if (!fossil_io_archive_extract_all(archive, ".")) {
-            fossil_io_archive_close(archive);
-            fossil_io_fprintf(FOSSIL_STDERR, "archive: extraction failed\n");
-            return 1;
-        }
-        fossil_io_archive_close(archive);
-        return 0;
+        /* This wrapper has no API to inspect and validate every member path
+         * before extraction. Fail closed rather than risk path traversal. */
+        fossil_io_fprintf(FOSSIL_STDERR,
+                          "archive: extraction is disabled because member paths cannot be validated safely\n");
+        return 1;
     }
 
     {

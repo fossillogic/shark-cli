@@ -11,6 +11,10 @@
  * Copyright (C) 2024 Fossil Logic. All rights reserved.
  * -----------------------------------------------------------------------------
  */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "fossil/code/move.h"
 #include "fossil/io/regex.h"
 
@@ -19,16 +23,16 @@
 #include <string.h>
 
 #ifdef _WIN32
-#define FOSSIL_FILESYS_PATHSEP '\\'
-#else
-#define FOSSIL_FILESYS_PATHSEP '/'
-#endif
-
-#ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
 #else
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
 #endif
 
 static void fossil_move_memory_free(void *ptr)
@@ -82,6 +86,15 @@ static int fossil_move_copy_dir(const char *src, const char *dst,
     fossil_io_filesys_obj_t entries[256];
     size_t count = 0, i;
 
+#ifndef _WIN32
+    {
+        struct stat source_stat;
+        /* Do not recurse through a directory symlink. */
+        if (lstat(src, &source_stat) != 0 || !S_ISDIR(source_stat.st_mode))
+            return -1;
+    }
+#endif
+
     if (fossil_io_filesys_dir_create(dst, true) != 0 ||
         fossil_io_filesys_dir_list(src, entries,
                                    sizeof(entries) / sizeof(entries[0]), &count) != 0)
@@ -99,6 +112,15 @@ static int fossil_move_copy_dir(const char *src, const char *dst,
         a = fossil_sys_memory_strdup(source);
         b = fossil_move_join(dst, name);
         if (!a || !b) { fossil_move_memory_free(a); fossil_move_memory_free(b); return -1; }
+#ifndef _WIN32
+        {
+            struct stat entry_stat;
+            /* dir_list may report links as files or directories; reject both. */
+            if (lstat(a, &entry_stat) != 0 || S_ISLNK(entry_stat.st_mode)) {
+                fossil_move_memory_free(a); fossil_move_memory_free(b); return -1;
+            }
+        }
+#endif
         if (entries[i].type == FOSSIL_FILESYS_TYPE_DIR) {
             if (fossil_move_copy_dir(a, b, exclude, progress) != 0) {
                 fossil_move_memory_free(a); fossil_move_memory_free(b); return -1;
@@ -119,7 +141,57 @@ static int fossil_move_remove(const char *path)
 
 static int fossil_move_copy_file(const char *src, const char *dst)
 {
+#ifndef _WIN32
+    int input = -1;
+    int output = -1;
+    int result = -1;
+    int copy_failed = 0;
+    char buffer[16384];
+    struct stat before;
+    struct stat opened;
+
+    if (lstat(src, &before) != 0 || !S_ISREG(before.st_mode)) return -1;
+
+    input = open(src, O_RDONLY | O_NOFOLLOW);
+    if (input >= 0 && fstat(input, &opened) == 0 &&
+        S_ISREG(opened.st_mode) && before.st_dev == opened.st_dev &&
+        before.st_ino == opened.st_ino) {
+        output = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0666);
+        if (output >= 0) {
+            for (;;) {
+                ssize_t bytes = read(input, buffer, sizeof(buffer));
+                size_t written = 0;
+
+                if (bytes == 0) {
+                    result = 0;
+                    break;
+                }
+                if (bytes < 0) {
+                    if (errno == EINTR) continue;
+                    break;
+                }
+
+                while (written < (size_t)bytes) {
+                    ssize_t n = write(output, buffer + written,
+                                      (size_t)bytes - written);
+                    if (n < 0 && errno == EINTR) continue;
+                    if (n <= 0) {
+                        copy_failed = 1;
+                        break;
+                    }
+                    written += (size_t)n;
+                }
+                if (copy_failed) break;
+            }
+        }
+    }
+
+    if (input >= 0 && close(input) != 0) result = -1;
+    if (output >= 0 && close(output) != 0) result = -1;
+    return result;
+#else
     return fossil_io_filesys_copy(src, dst, false);
+#endif
 }
 
 #ifdef _WIN32

@@ -19,7 +19,7 @@
 
 static const char *const command_names[] = {
     "help", "show", "copy", "move", "swap", "delete", "create", "merge",
-    "search", "archive", "dedupe", "undo", "rename", "remove", "rewrite", "splite"
+    "search", "archive", "dedupe", "undo", "rename", "remove", "rewrite", "split"
 };
 
 static const char *const command_help[] = {
@@ -38,7 +38,7 @@ static const char *const command_help[] = {
     "| rename | Rename files or directories | -h, -f, -i, -b, -n | --help, --force, --interactive, --backup, --dry-run |",
     "| remove | Remove files or directories | -h, -r, -f, -i, -t, -w, -l, -e | --help, --recursive, --force, --interactive, --trash, --wipe, --larger-than, --empty |",
     "| rewrite | Rewrite file content | -h, -a, -b, -f, -e, -p | --help, --append, --backup, --force, --encoding, --permissions |",
-    "| splite | Split files or directories | -h, -l, -n, -b, -p, -r | --help, --lines, --number, --bytes, --prefix, --recursive |",
+    "| split | Split files or directories | -h, -l, -n, -b, -p, -r | --help, --lines, --number, --bytes, --prefix, --recursive |",
 };
 
 static const char *const command_examples[] = {
@@ -57,7 +57,7 @@ static const char *const command_examples[] = {
     "  shark rename old.txt new.txt\n  shark rename project/ projects/ --backup --dry-run\n  shark rename draft.txt final.txt --interactive",
     "  shark remove temp/ --recursive --interactive\n  shark remove '*.tmp' --older-than 7d --trash\n  shark remove empty-dir/ --empty",
     "  shark rewrite config.txt --append '\\noption=true'\n  shark rewrite data.txt --backup --encoding utf-8\n  shark rewrite settings.txt --permissions 600",
-    "  shark splite large.txt --lines 1000 --prefix part_\n  shark splite data.bin --bytes 10M --recursive\n  shark splite access.log --number 4 --prefix segment_",
+    "  shark split large.txt --lines 1000 --prefix part_\n  shark split data.bin --bytes 10M --recursive\n  shark split access.log --number 4 --prefix segment_",
 };
 
 static const char *const command_tips[] = {
@@ -279,12 +279,12 @@ static const help_topic_t help_topics[] = {
         "Use {bold}--exclude{reset} during create to skip build artifacts."
     },
     {
-        {"split", "splite", "chunk", "parts", NULL},
+        {"split", "split", "chunk", "parts", NULL},
         "Split large files",
-        "  {white}shark splite large.txt --lines 1000 --prefix part_{reset}\n"
-        "  {white}shark splite data.bin --bytes 10M --prefix chunk_{reset}\n"
-        "  {white}shark splite access.log --number 4 --prefix segment_{reset}\n"
-        "Note: the command name is {bold}splite{reset} (historical spelling in this tool)."
+        "  {white}shark split large.txt --lines 1000 --prefix part_{reset}\n"
+        "  {white}shark split data.bin --bytes 10M --prefix chunk_{reset}\n"
+        "  {white}shark split access.log --number 4 --prefix segment_{reset}\n"
+        "Note: the command name is {bold}split{reset} (historical spelling in this tool)."
     },
     {
         {"rename", "dry-run", "preview rename", "rename without applying",
@@ -341,7 +341,7 @@ static const help_topic_t help_topics[] = {
         "  {yellow}Inspect:{reset}  show, search\n"
         "  {yellow}Change:{reset}   copy, move, swap, create, merge, rename, rewrite\n"
         "  {yellow}Remove:{reset}   delete, remove\n"
-        "  {yellow}Organize:{reset} archive, dedupe, splite\n"
+        "  {yellow}Organize:{reset} archive, dedupe, split\n"
         "  {yellow}Recover:{reset}  undo\n"
         "Design goals include cross-platform behavior and safer defaults for\n"
         "destructive work (interactive prompts, trash, filters)."

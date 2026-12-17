@@ -14,7 +14,6 @@
 #include "fossil/code/remove.h"
 #include <errno.h>
 #include <limits.h>
-#include <stdlib.h>
 
 static int fossil_remove_parse_size(const char *size, unsigned long long *value)
 {

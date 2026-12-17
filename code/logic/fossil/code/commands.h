@@ -29,7 +29,7 @@
 #include "copy.h"
 #include "create.h"
 #include "delete.h"
-#include "dequeue.h"
+#include "deque.h"
 #include "help.h"
 #include "merge.h"
 #include "move.h"
@@ -38,7 +38,7 @@
 #include "rewrite.h"
 #include "search.h"
 #include "show.h"
-#include "splite.h"
+#include "split.h"
 #include "swap.h"
 #include "undo.h"
 

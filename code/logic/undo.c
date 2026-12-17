@@ -13,9 +13,6 @@
  */
 #include "fossil/code/undo.h"
 
-#include <stdlib.h>
-#include <string.h>
-#include <ctype.h>
 
 /* Use the filesystem abstraction for cross-platform file operations. */
 static int undo_copy_file(const char *source, const char *destination)

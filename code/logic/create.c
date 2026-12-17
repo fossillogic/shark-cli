@@ -12,14 +12,7 @@
  * -----------------------------------------------------------------------------
  */
 #include "fossil/code/create.h"
-
-/**
- * @brief Create new files or directories.
- *        -h / --help shows usage; -p / --parents creates missing parent directories.
- *        -T / --type selects the object type; -m / --mode specifies its permissions or mode.
- */
 #include <errno.h>
-#include <string.h>
 
 static void fossil_print_create_help(int is_test)
 {

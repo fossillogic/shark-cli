@@ -11,7 +11,31 @@
  * Copyright (C) 2024 Fossil Logic. All rights reserved.
  * -----------------------------------------------------------------------------
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include "fossil/code/copy.h"
+
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#ifndef O_DIRECTORY
+#define O_DIRECTORY 0
+#endif
+#ifndef O_CLOEXEC
+#define O_CLOEXEC 0
+#endif
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+#ifndef O_NONBLOCK
+#define O_NONBLOCK 0
+#endif
+#endif
 
 typedef struct
 {
@@ -24,6 +48,190 @@ typedef struct
     fossil_io_regex_t *include_regex;
     int failed;
 } fossil_copy_checksum_ctx_t;
+
+#ifndef _WIN32
+/* Resolve each component from a directory descriptor, refusing symlinks. */
+static int fossil_copy_open_directory(const char *path, bool create)
+{
+    if (!path || !*path)
+        return -1;
+
+    int current = open(path[0] == '/' ? "/" : ".",
+                       O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (current < 0)
+        return -1;
+
+    const char *part = path;
+    while (*part == '/')
+        ++part;
+    while (*part)
+    {
+        const char *end = part;
+        while (*end && *end != '/')
+            ++end;
+        size_t length = (size_t)(end - part);
+        while (*end == '/')
+            ++end;
+        if (length == 0 || (length == 1 && part[0] == '.'))
+        {
+            part = end;
+            continue;
+        }
+        if (length >= FOSSIL_FILESYS_MAX_PATH)
+        {
+            close(current);
+            return -1;
+        }
+        char component[FOSSIL_FILESYS_MAX_PATH];
+        memcpy(component, part, length);
+        component[length] = '\0';
+
+        int next = openat(current, component,
+                          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (next < 0 && create && errno == ENOENT)
+        {
+            if (mkdirat(current, component, 0777) == 0 || errno == EEXIST)
+                next = openat(current, component,
+                              O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        }
+        if (next < 0)
+        {
+            close(current);
+            return -1;
+        }
+        close(current);
+        current = next;
+        part = end;
+    }
+    return current;
+}
+
+static int fossil_copy_file_safely(const char *source, const char *destination)
+{
+    if (!source || !destination)
+        return 1;
+
+    char source_parent[FOSSIL_FILESYS_MAX_PATH];
+    char destination_parent[FOSSIL_FILESYS_MAX_PATH];
+    char source_name[FOSSIL_FILESYS_MAX_PATH];
+    char destination_name[FOSSIL_FILESYS_MAX_PATH];
+    size_t source_len = strlen(source);
+    size_t destination_len = strlen(destination);
+    if (source_len == 0 || destination_len == 0 ||
+        source_len >= sizeof(source_parent) ||
+        destination_len >= sizeof(destination_parent))
+        return 1;
+
+    memcpy(source_parent, source, source_len + 1);
+    memcpy(destination_parent, destination, destination_len + 1);
+    char *source_slash = strrchr(source_parent, '/');
+    char *destination_slash = strrchr(destination_parent, '/');
+    char *source_leaf = source_slash ? source_slash + 1 : source_parent;
+    char *destination_leaf = destination_slash ? destination_slash + 1 : destination_parent;
+    if (!*source_leaf || !*destination_leaf)
+        return 1;
+    if (source_slash)
+    {
+        if (source_slash == source_parent)
+            source_slash[1] = '\0';
+        else
+            *source_slash = '\0';
+    }
+    else
+        strcpy(source_parent, ".");
+    if (destination_slash)
+    {
+        if (destination_slash == destination_parent)
+            destination_slash[1] = '\0';
+        else
+            *destination_slash = '\0';
+    }
+    else
+        strcpy(destination_parent, ".");
+    if (strlen(source_leaf) >= sizeof(source_name) ||
+        strlen(destination_leaf) >= sizeof(destination_name))
+        return 1;
+    strcpy(source_name, source_leaf);
+    strcpy(destination_name, destination_leaf);
+
+    int source_dir = fossil_copy_open_directory(source_parent, false);
+    if (source_dir < 0)
+        return 1;
+    int source_fd = openat(source_dir, source_name,
+                           O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    close(source_dir);
+    if (source_fd < 0)
+        return 1;
+    struct stat source_stat;
+    if (fstat(source_fd, &source_stat) != 0 || !S_ISREG(source_stat.st_mode))
+    {
+        close(source_fd);
+        return 1;
+    }
+
+    int destination_dir = fossil_copy_open_directory(destination_parent, true);
+    if (destination_dir < 0)
+    {
+        close(source_fd);
+        return 1;
+    }
+    int destination_fd = openat(destination_dir, destination_name,
+                                O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK |
+                                O_CLOEXEC, 0666);
+    close(destination_dir);
+    if (destination_fd < 0)
+    {
+        close(source_fd);
+        return 1;
+    }
+    struct stat destination_stat;
+    int result = 1;
+    if (fstat(destination_fd, &destination_stat) == 0 &&
+        S_ISREG(destination_stat.st_mode) && ftruncate(destination_fd, 0) == 0 &&
+        lseek(source_fd, 0, SEEK_SET) >= 0)
+    {
+        char buffer[32768];
+        result = 0;
+        for (;;)
+        {
+            ssize_t count = read(source_fd, buffer, sizeof(buffer));
+            if (count == 0)
+                break;
+            if (count < 0)
+            {
+                if (errno == EINTR)
+                    continue;
+                result = 1;
+                break;
+            }
+            ssize_t offset = 0;
+            while (offset < count)
+            {
+                ssize_t written = write(destination_fd, buffer + offset,
+                                        (size_t)(count - offset));
+                if (written < 0 && errno == EINTR)
+                    continue;
+                if (written <= 0)
+                {
+                    result = 1;
+                    break;
+                }
+                offset += written;
+            }
+            if (result != 0)
+                break;
+        }
+    }
+    close(source_fd);
+    close(destination_fd);
+    return result;
+}
+#else
+static int fossil_copy_file_safely(const char *source, const char *destination)
+{
+    return fossil_io_filesys_copy(source, destination, true);
+}
+#endif
 
 static int fossil_copy_regex_matches(fossil_io_regex_t *regex, const char *text,
                                      fossil_copy_checksum_ctx_t *ctx)
@@ -172,7 +380,7 @@ static int fossil_copy_filtered_entry(const fossil_io_filesys_obj_t *entry,
             return 1;
         }
     }
-    if (fossil_io_filesys_copy(path, destination, true) != 0)
+    if (fossil_copy_file_safely(path, destination) != 0)
     {
         ctx->failed = 1;
         return 1;
@@ -272,7 +480,10 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     /* copy has no separate argument parameters in the command API; obtain the
        original command operands from the process command line. */
     const char *argv_items[256];
-    char argv_storage[32768];
+    const size_t argv_storage_size = 32768;
+    char *argv_storage = (char *)malloc(argv_storage_size);
+    if (!argv_storage)
+        return 1;
     int argc_items = 0;
 
 #ifdef _WIN32
@@ -287,7 +498,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
         {
             int needed = WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1,
                                              NULL, 0, NULL, NULL);
-            if (needed <= 0 || (size_t)needed > sizeof(argv_storage) - used)
+            if (needed <= 0 || (size_t)needed > argv_storage_size - used)
                 break;
             if (WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1,
                                     argv_storage + used, needed, NULL, NULL) <= 0)
@@ -302,7 +513,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     if (fossil_io_filesys_file_open(&cmdline, "/proc/self/cmdline", "rb") == 0)
     {
         size_t size = fossil_io_filesys_file_read(&cmdline, argv_storage, 1,
-                                                  sizeof(argv_storage) - 1);
+                                                  argv_storage_size - 1);
         fossil_io_filesys_file_close(&cmdline);
         argv_storage[size] = '\0';
         for (size_t i = 0; i < size && argc_items < 255;)
@@ -333,6 +544,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     if (argc_items < 3)
     {
         fossil_io_fprintf(FOSSIL_STDERR, "copy: SOURCE and DESTINATION are required\n");
+        free(argv_storage);
         return 1;
     }
 
@@ -366,6 +578,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     if (operand_count != 2)
     {
         fossil_io_fprintf(FOSSIL_STDERR, "copy: SOURCE and DESTINATION are required\n");
+        free(argv_storage);
         return 1;
     }
 
@@ -375,6 +588,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     if (fossil_io_filesys_stat(operands[0], &source_info) != 0)
     {
         fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot stat source '%s'\n", operands[0]);
+        free(argv_storage);
         return 1;
     }
 
@@ -384,7 +598,10 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
         fprintf(stdout, "copy: overwrite '%s'? [y/N] ", operands[1]);
         if (!fgets(response, sizeof(response), stdin) ||
             (response[0] != 'y' && response[0] != 'Y'))
+        {
+            free(argv_storage);
             return 0;
+        }
     }
 
     if (source_info.type == FOSSIL_FILESYS_TYPE_DIR)
@@ -392,6 +609,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
         if (!recursive)
         {
             fossil_io_fprintf(FOSSIL_STDERR, "copy: omitting directory {yellow}%s{reset} (use {bold}--recursive{reset})\n", operands[0]);
+            free(argv_storage);
             return 1;
         }
 
@@ -404,6 +622,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             if (fossil_io_filesys_basename(operands[0], name, sizeof(name)) != 0)
             {
                 fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot determine source directory name\n");
+                free(argv_storage);
                 return 1;
             }
             size_t base_len = fossil_io_cstring_length(destination_path);
@@ -413,6 +632,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             if (base_len + (needs_separator ? 1 : 0) + name_len >= sizeof(destination_path))
             {
                 fossil_io_fprintf(FOSSIL_STDERR, "copy: destination path is too long\n");
+                free(argv_storage);
                 return 1;
             }
             if (needs_separator)
@@ -428,9 +648,17 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             fossil_io_printf("{yellow}copy:{reset} forcing overwrite of '%s'\n", destination_path);
         }
 
+    #ifndef _WIN32
+        int destination_dir = fossil_copy_open_directory(destination_path, true);
+        if (destination_dir >= 0)
+            close(destination_dir);
+        if (destination_dir < 0)
+    #else
         if (fossil_io_filesys_dir_create(destination_path, true) != 0)
+    #endif
         {
             fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot create destination {yellow}%s{reset}\n", destination_path);
+            free(argv_storage);
             return 1;
         }
 
@@ -443,6 +671,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             if (fossil_io_filesys_abspath(operands[0], source_root, sizeof(source_root)) != 0)
             {
                 fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot resolve source directory\n");
+                free(argv_storage);
                 return 1;
             }
             ctx.source_root = source_root;
@@ -451,7 +680,10 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             ctx.exclude = exclude;
             ctx.include = include;
             if (fossil_copy_regex_init(&ctx) != 0)
+            {
+                free(argv_storage);
                 return 1;
+            }
             copy_result = fossil_io_filesys_dir_walk(operands[0],
                                                       fossil_copy_filtered_entry, &ctx);
             if (ctx.failed)
@@ -466,6 +698,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
         {
             fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot copy directory {yellow}%s{reset} to {yellow}%s{reset}\n",
                               operands[0], destination_path);
+            free(argv_storage);
             return 1;
         }
 
@@ -477,6 +710,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             if (fossil_io_filesys_abspath(operands[0], source_root, sizeof(source_root)) != 0)
             {
                 fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot resolve source directory for checksum\n");
+                free(argv_storage);
                 return 1;
             }
             ctx.source_root = source_root;
@@ -487,6 +721,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             if (fossil_io_filesys_dir_walk(operands[0], fossil_copy_verify_entry, &ctx) != 0 || ctx.failed)
             {
                 fossil_io_fprintf(FOSSIL_STDERR, "copy: directory checksum verification failed\n");
+                free(argv_storage);
                 return 1;
             }
         }
@@ -495,6 +730,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             fossil_io_printf("{green}Copied directory{reset} '%s' to '%s'\n", operands[0], destination_path);
 
         (void)destination_info;
+        free(argv_storage);
         return 0;
     }
 
@@ -502,12 +738,16 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     {
         if (fossil_io_filesys_stat(operands[1], &destination_info) == 0 &&
             destination_info.modified_at >= source_info.modified_at)
+        {
+            free(argv_storage);
             return 0;
+        }
     }
 
-    if (fossil_io_filesys_copy(operands[0], operands[1], true) != 0)
+    if (fossil_copy_file_safely(operands[0], operands[1]) != 0)
     {
         fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot copy '%s' to '%s'\n", operands[0], operands[1]);
+        free(argv_storage);
         return 1;
     }
 
@@ -520,6 +760,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             memcmp(source_hash, destination_hash, sizeof(source_hash)) != 0)
         {
             fossil_io_fprintf(FOSSIL_STDERR, "copy: checksum verification failed\n");
+            free(argv_storage);
             return 1;
         }
     }
@@ -527,5 +768,6 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     if (progress)
         fprintf(stdout, "Copied '%s' to '%s'\n", operands[0], operands[1]);
 
+    free(argv_storage);
     return 0;
 }

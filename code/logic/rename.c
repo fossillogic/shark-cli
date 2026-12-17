@@ -13,6 +13,17 @@
  */
 #include "fossil/code/rename.h"
 
+/* rename() operates on the final path entries themselves, rather than
+ * following a destination symlink after an existence check. */
+static int fossil_rename_move(ccstring source, ccstring destination)
+{
+#ifdef __linux__
+    return rename(source, destination);
+#else
+    return fossil_io_filesys_move(source, destination);
+#endif
+}
+
 
 int fossil_command_rename(int is_test, int help, int force, int interactive,
                           int backup, int dry_run)
@@ -156,29 +167,25 @@ int fossil_command_rename(int is_test, int help, int force, int interactive,
             return 1;
         }
 
-        if (fossil_io_filesys_exists(backup_path) > 0) {
-            if (fossil_io_filesys_remove(backup_path, true) != 0) {
-                fossil_io_printf("{red}rename: could not replace existing backup:{reset} %s\n",
-                                 backup_path);
-                fossil_io_cstring_free(backup_path);
-                return 1;
-            }
+        int32_t backup_exists = fossil_io_filesys_exists(backup_path);
+        if (backup_exists != 0) {
+            fossil_io_printf("{red}rename: backup already exists or could not be checked:{reset} %s\n",
+                             backup_path);
+            fossil_io_cstring_free(backup_path);
+            return 1;
         }
 
-        if (fossil_io_filesys_move(destination, backup_path) != 0) {
+        if (fossil_rename_move(destination, backup_path) != 0) {
             fossil_io_printf("{red}rename: could not create backup:{reset} %s\n", destination);
             fossil_io_cstring_free(backup_path);
             return 1;
         }
-    } else if (exists && fossil_io_filesys_remove(destination, true) != 0) {
-        fossil_io_printf("{red}rename: could not replace destination:{reset} %s\n", destination);
-        return 1;
     }
 
-    if (fossil_io_filesys_move(source, destination) != 0) {
+    if (fossil_rename_move(source, destination) != 0) {
         fossil_io_printf("{red}rename: could not rename{reset} '%s' to '%s'\n",
                          source, destination);
-        if (backup_path && fossil_io_filesys_move(backup_path, destination) != 0) {
+        if (backup_path && fossil_rename_move(backup_path, destination) != 0) {
             fossil_io_printf("{red}rename: could not restore backup:{reset} %s\n", backup_path);
         }
         fossil_io_cstring_free(backup_path);

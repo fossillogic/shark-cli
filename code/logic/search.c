@@ -13,11 +13,6 @@
  */
 #include "fossil/code/search.h"
 
-#include <ctype.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-
 static int fossil_search_tolower(int c)
 {
     return tolower((unsigned char)c);
