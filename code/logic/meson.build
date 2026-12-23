@@ -3,7 +3,7 @@ subdir('fossil')
 app_lib = static_library('shark-code',
     files(
         # main logic source
-        'app.c', 'magic.c',
+        'app.c', 'magic.c', 'tui.c',
     
         # command logic source
         'archive.c', 'copy.c', 'create.c', 'delete.c',

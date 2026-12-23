@@ -43,6 +43,7 @@ Shark CLI is a modern, all-in-one file and system administration power tool buil
 | `remove` | Remove files or directories | `-h`, `-r`, `-f`, `-i`, `-t`, `-w`, `-l`, `-e` | `--help`, `--recursive`, `--force`, `--interactive`, `--trash`, `--wipe`, `--larger-than`, `--empty` |
 | `rewrite` | Rewrite file content | `-h`, `-a`, `-b`, `-f`, `-e`, `-p` | `--help`, `--append`, `--backup`, `--force`, `--encoding`, `--permissions` |
 | `split` | Split files or directories | `-h`, `-l`, `-n`, `-b`, `-p`, `-r` | `--help`, `--lines`, `--number`, `--bytes`, `--prefix`, `--recursive` |
+| `tui` | Launch the experimental Text User Interface | `-h` | `--help` |
 
 ## **Prerequisites**
 

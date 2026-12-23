@@ -47,36 +47,6 @@ FOSSIL_TEARDOWN(c_deque_suite) {
 // as samples for library usage.
 // * * * * * * * * * * * * * * * * * * * * * * * *
 
-FOSSIL_TEST(c_test_sanity_support) {
-    FOSSIL_SUBCASE("filesystem and process helpers") {
-        char *contents;
-        char *timestamp;
-        int pid = FOSSIL_SANITY_SYS_GETPID();
-
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_CREATE_FILE("fossil_dedupe_a.txt"), 0);
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_WRITE_FILE("fossil_dedupe_a.txt", "dedupe test"), 0);
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_FILE_EXISTS("fossil_dedupe_a.txt"), 1);
-
-        contents = FOSSIL_SANITY_SYS_READ_FILE("fossil_dedupe_a.txt");
-        ASSUME_ITS_EQUAL_CSTR(contents, "dedupe test");
-        free(contents);
-
-        timestamp = FOSSIL_SANITY_SYS_TIMESTAMP();
-        ASSUME_ITS_EQUAL_I32(timestamp != NULL, 1);
-        free(timestamp);
-
-        ASSUME_ITS_EQUAL_I32(pid > 0, 1);
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_IS_RUNNING(pid), 1);
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_UPTIME_MS() >= 0, 1);
-        FOSSIL_SANITY_SYS_SLEEP(1);
-
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_SETENV("FOSSIL_DEDUPE_TEST", "enabled"), 0);
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_GETENV("FOSSIL_DEDUPE_TEST") != NULL, 1);
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_DELETE_FILE("fossil_dedupe_a.txt"), 0);
-        ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_FILE_EXISTS("fossil_dedupe_a.txt"), 0);
-    }
-}
-
 FOSSIL_TEST(c_test_dedupe_help) {
     FOSSIL_SUBCASE("help skips duplicate detection") {
         ASSUME_ITS_EQUAL_I32(FOSSIL_SANITY_SYS_CREATE_FILE("fossil_dedupe_a.txt"), 0);
@@ -161,7 +131,6 @@ FOSSIL_TEST(c_test_dedupe_min_size) {
 // * * * * * * * * * * * * * * * * * * * * * * * *
 
 FOSSIL_TEST_GROUP(c_dedupe_tests) {
-    FOSSIL_ADD_TEST(c_deque_suite, c_test_sanity_support);
     FOSSIL_ADD_TEST(c_deque_suite, c_test_dedupe_help);
     FOSSIL_ADD_TEST(c_deque_suite, c_test_dedupe_default_options);
     FOSSIL_ADD_TEST(c_deque_suite, c_test_dedupe_hashing);

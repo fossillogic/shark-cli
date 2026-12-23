@@ -1,6 +1,6 @@
 [wrap-git]
 url = https://github.com/fossillogic/fossil-io.git
-revision = v1.0.2
+revision = v1.0.3
 
 [provide]
 fossil-io = fossil_io_dep

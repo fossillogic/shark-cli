@@ -28,7 +28,23 @@ typedef struct {
     int use_hash;
 } dequeue_scan;
 
-static void dequeue_free_files(dequeue_file *files, size_t count)
+static void dedupe_subhelp_output(int is_test)
+{
+    if (is_test)
+        return;
+
+    fossil_io_printf("{blue,bold}Usage:{reset} fossil dedupe [options]\n");
+    fossil_io_printf("  {cyan}-h, --help{reset}              Show this help\n");
+    fossil_io_printf("  {cyan}-d, --hash{reset}              Use SHA-256 hashes for duplicate detection\n");
+    fossil_io_printf("  {cyan}-l, --link{reset}              Replace duplicates with links\n");
+    fossil_io_printf("  {cyan}-i, --interactive{reset}       Ask before deleting or linking\n");
+    fossil_io_printf("  {cyan}-m, --min-size SIZE{reset}     Minimum file size (K, M, or G)\n");
+    fossil_io_printf("  {cyan}--delete{reset}                Delete duplicate files\n");
+    fossil_io_printf("  Recursively find duplicate files in the current directory.\n");
+    fossil_io_printf("  SIZE may end with K, M, or G (default: 0 bytes).\n");
+}
+
+static void dedupe_sublogic_free_files(dequeue_file *files, size_t count)
 {
     size_t i;
 
@@ -37,7 +53,7 @@ static void dequeue_free_files(dequeue_file *files, size_t count)
     fossil_sys_memory_free(files);
 }
 
-static size_t dequeue_parse_size(const char *text)
+static size_t dedupe_sublogic_parse_size(const char *text)
 {
     char *end = NULL;
     unsigned long long value;
@@ -55,7 +71,7 @@ static size_t dequeue_parse_size(const char *text)
     return (size_t)value;
 }
 
-static int dequeue_collect(const fossil_io_filesys_obj_t *obj, void *user_data)
+static int dedupe_sublogic_collect(const fossil_io_filesys_obj_t *obj, void *user_data)
 {
     dequeue_scan *scan = (dequeue_scan *)user_data;
 
@@ -90,7 +106,7 @@ static int dequeue_collect(const fossil_io_filesys_obj_t *obj, void *user_data)
     return 0;
 }
 
-static int dequeue_confirm(int is_test, const char *action, const char *path)
+static int dedupe_sublogic_confirm(int is_test, const char *action, const char *path)
 {
     char answer[16];
 
@@ -105,38 +121,23 @@ static int dequeue_confirm(int is_test, const char *action, const char *path)
     return answer[0] == 'y' || answer[0] == 'Y';
 }
 
-int fossil_command_dedupe(int is_test, int help, int hash, int delete_files,
-                          int link, int interactive, const char *min_size)
+static int dedupe_internal_impl(int is_test, int hash, int delete_files,
+                                int link, int interactive, const char *min_size)
 {
     dequeue_scan scan;
     size_t i;
     size_t j;
 
-    if (help) {
-        if (!is_test) {
-            fossil_io_printf("{blue,bold}Usage:{reset} fossil dedupe [options]\n");
-            fossil_io_printf("  {cyan}-h, --help{reset}              Show this help\n");
-            fossil_io_printf("  {cyan}-d, --hash{reset}              Use SHA-256 hashes for duplicate detection\n");
-            fossil_io_printf("  {cyan}-l, --link{reset}              Replace duplicates with links\n");
-            fossil_io_printf("  {cyan}-i, --interactive{reset}       Ask before deleting or linking\n");
-            fossil_io_printf("  {cyan}-m, --min-size SIZE{reset}     Minimum file size (K, M, or G)\n");
-            fossil_io_printf("  {cyan}--delete{reset}                Delete duplicate files\n");
-            fossil_io_printf("  Recursively find duplicate files in the current directory.\n");
-            fossil_io_printf("  SIZE may end with K, M, or G (default: 0 bytes).\n");
-        }
-        return 0;
-    }
-
     scan.files = NULL;
     scan.count = 0;
     scan.capacity = 0;
-    scan.minimum = dequeue_parse_size(min_size);
+    scan.minimum = dedupe_sublogic_parse_size(min_size);
     scan.use_hash = hash;
 
-    if (fossil_io_filesys_dir_walk(".", dequeue_collect, &scan) != 0) {
+    if (fossil_io_filesys_dir_walk(".", dedupe_sublogic_collect, &scan) != 0) {
         if (!is_test)
             fossil_io_printf("{red}dedupe: unable to scan the current directory{reset}\n");
-        dequeue_free_files(scan.files, scan.count);
+        dedupe_sublogic_free_files(scan.files, scan.count);
         return is_test ? 0 : 1;
     }
 
@@ -168,7 +169,7 @@ int fossil_command_dedupe(int is_test, int help, int hash, int delete_files,
                                  scan.files[i].path, scan.files[j].path);
 
             if (delete_files) {
-                if (!interactive || dequeue_confirm(is_test, "Delete", scan.files[j].path)) {
+                if (!interactive || dedupe_sublogic_confirm(is_test, "Delete", scan.files[j].path)) {
                     if (fossil_io_filesys_remove(scan.files[j].path, false) == 0) {
                         if (!is_test)
                             fossil_io_printf("{green}Deleted:{reset} '%s'\n",
@@ -179,7 +180,7 @@ int fossil_command_dedupe(int is_test, int help, int hash, int delete_files,
                     }
                 }
             } else if (link) {
-                if (!interactive || dequeue_confirm(is_test, "Link", scan.files[j].path)) {
+                if (!interactive || dedupe_sublogic_confirm(is_test, "Link", scan.files[j].path)) {
                     if (fossil_io_filesys_remove(scan.files[j].path, false) != 0)
                         continue;
                     if (fossil_io_filesys_link_create(scan.files[i].path,
@@ -197,6 +198,18 @@ int fossil_command_dedupe(int is_test, int help, int hash, int delete_files,
         }
     }
 
-    dequeue_free_files(scan.files, scan.count);
+    dedupe_sublogic_free_files(scan.files, scan.count);
     return 0;
+}
+
+int fossil_command_dedupe(int is_test, int help, int hash, int delete_files,
+                          int link, int interactive, const char *min_size)
+{
+    if (help) {
+        dedupe_subhelp_output(is_test);
+        return 0;
+    }
+
+    return dedupe_internal_impl(is_test, hash, delete_files, link, interactive,
+                                min_size);
 }

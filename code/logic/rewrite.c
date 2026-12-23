@@ -14,8 +14,7 @@
 #include "fossil/code/rewrite.h"
 
 
-int fossil_command_rewrite(int is_test, int help, int append, int backup,
-                           int force, const char *encoding, int permissions)
+static void rewrite_subhelp_output(void)
 {
     static const char usage[] =
         "{blue,bold}Usage:{reset} fossil rewrite [options]\n"
@@ -26,35 +25,24 @@ int fossil_command_rewrite(int is_test, int help, int append, int backup,
         "  {cyan}-e, --encoding ENC{reset}     Select text encoding (default: utf-8)\n"
         "  {cyan}-p, --permissions P{reset}    Set rewritten file permissions\n";
 
-    char backup_path[FOSSIL_FILESYS_MAX_PATH + 5];
-    unsigned char buffer[4096];
-    size_t i;
-    size_t length;
+    fossil_io_puts(usage);
+}
+
+static int rewrite_sublogic_validate_options(int is_test, const char *encoding,
+                                             int permissions)
+{
     int status = 0;
-    fossil_io_filesys_file_t *input = FOSSIL_STDIN;
-    fossil_io_filesys_file_t *output = FOSSIL_STDOUT;
-
-    if (help) {
-        if (!is_test)
-            fossil_io_puts(usage);
-        return 0;
-    }
-
-    if (encoding == NULL || *encoding == '\0')
-        encoding = "utf-8";
 
     if (fossil_io_cstring_length(encoding) >= 32) {
         if (!is_test)
             fossil_io_printf("{bold}{red}rewrite:{reset} encoding name is too long\n");
         status = 1;
-    } else {
-        if (!fossil_io_cstring_iequals(encoding, "utf-8") &&
-            !fossil_io_cstring_iequals(encoding, "utf8") &&
-            !fossil_io_cstring_iequals(encoding, "ascii")) {
-            if (!is_test)
-                fossil_io_printf("{bold}{red}rewrite:{reset} unsupported encoding: %s\n", encoding);
-            status = 1;
-        }
+    } else if (!fossil_io_cstring_iequals(encoding, "utf-8") &&
+               !fossil_io_cstring_iequals(encoding, "utf8") &&
+               !fossil_io_cstring_iequals(encoding, "ascii")) {
+        if (!is_test)
+            fossil_io_printf("{bold}{red}rewrite:{reset} unsupported encoding: %s\n", encoding);
+        status = 1;
     }
 
     if (status == 0 && (permissions < -1 || permissions > 0777)) {
@@ -62,6 +50,25 @@ int fossil_command_rewrite(int is_test, int help, int append, int backup,
             fossil_io_printf("{bold}{red}rewrite:{reset} permissions must be between 0000 and 0777\n");
         status = 1;
     }
+
+    return status;
+}
+
+static int rewrite_internal_impl(int is_test, int append, int backup, int force,
+                                 const char *encoding, int permissions)
+{
+    char backup_path[FOSSIL_FILESYS_MAX_PATH + 5];
+    unsigned char buffer[4096];
+    size_t i;
+    size_t length;
+    int status;
+    fossil_io_filesys_file_t *input = FOSSIL_STDIN;
+    fossil_io_filesys_file_t *output = FOSSIL_STDOUT;
+
+    if (encoding == NULL || *encoding == '\0')
+        encoding = "utf-8";
+
+    status = rewrite_sublogic_validate_options(is_test, encoding, permissions);
 
     /* Test mode validates options without requiring real filesystem streams. */
     if (is_test)
@@ -153,4 +160,16 @@ int fossil_command_rewrite(int is_test, int help, int append, int backup,
     }
 
     return status;
+}
+
+int fossil_command_rewrite(int is_test, int help, int append, int backup,
+                           int force, const char *encoding, int permissions)
+{
+    if (help) {
+        if (!is_test)
+            rewrite_subhelp_output();
+        return 0;
+    }
+
+    return rewrite_internal_impl(is_test, append, backup, force, encoding, permissions);
 }

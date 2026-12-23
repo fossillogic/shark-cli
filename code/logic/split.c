@@ -19,7 +19,18 @@
 #include <limits.h>
 #include <stddef.h>
 
-static long splite_parse_size(const char *text)
+static void split_subhelp_output(int is_test)
+{
+    if (!is_test)
+        fossil_io_printf("{blue,bold}Usage:{reset} split [OPTIONS]\n"
+                     "  {cyan}-l, --lines COUNT{reset}   split after COUNT lines\n"
+                     "  {cyan}-n, --number COUNT{reset}  split into COUNT chunks (line mode)\n"
+                     "  {cyan}-b, --bytes SIZE{reset}    split after SIZE bytes (K, M, G)\n"
+                     "  {cyan}-p, --prefix NAME{reset}   set output-name prefix (default: x)\n"
+                     "  {cyan}-r, --recursive{reset}     accepted for command compatibility\n");
+}
+
+static long split_sublogic_parse_size(const char *text)
 {
     char *end = NULL;
     unsigned long long value;
@@ -56,7 +67,7 @@ static long splite_parse_size(const char *text)
     return (long)value;
 }
 
-static fossil_io_filesys_file_t *splite_open_part(const char *prefix, unsigned long part, int is_test)
+static fossil_io_filesys_file_t *split_sublogic_open_part(const char *prefix, unsigned long part, int is_test)
 {
     char suffix[16];
     cstring name;
@@ -98,7 +109,7 @@ static fossil_io_filesys_file_t *splite_open_part(const char *prefix, unsigned l
     return out;
 }
 
-static int splite_close_part(fossil_io_filesys_file_t **out)
+static int split_sublogic_close_part(fossil_io_filesys_file_t **out)
 {
     int status;
 
@@ -110,8 +121,8 @@ static int splite_close_part(fossil_io_filesys_file_t **out)
     return status;
 }
 
-int fossil_command_splite(int is_test, int help, const char *lines,
-                          int number, const char *bytes, const char *prefix, int recursive)
+static int split_internal_impl(int is_test, const char *lines, int number,
+                               const char *bytes, const char *prefix, int recursive)
 {
     unsigned char buffer[65536];
     fossil_io_filesys_file_t *out = NULL;
@@ -120,17 +131,6 @@ int fossil_command_splite(int is_test, int help, const char *lines,
     unsigned long used = 0;
     int status = 0;
     fossil_io_filesys_file_t *input = FOSSIL_STDIN;
-
-    if (help) {
-        if (!is_test)
-            fossil_io_printf("{blue,bold}Usage:{reset} split [OPTIONS]\n"
-                         "  {cyan}-l, --lines COUNT{reset}   split after COUNT lines\n"
-                         "  {cyan}-n, --number COUNT{reset}  split into COUNT chunks (line mode)\n"
-                         "  {cyan}-b, --bytes SIZE{reset}    split after SIZE bytes (K, M, G)\n"
-                         "  {cyan}-p, --prefix NAME{reset}   set output-name prefix (default: x)\n"
-                         "  {cyan}-r, --recursive{reset}     accepted for command compatibility\n");
-        return 0;
-    }
 
     if (!input) {
         if (!is_test)
@@ -160,14 +160,14 @@ int fossil_command_splite(int is_test, int help, const char *lines,
     }
 
     if (bytes && *bytes) {
-        limit = splite_parse_size(bytes);
+        limit = split_sublogic_parse_size(bytes);
         if (limit <= 0) {
             if (!is_test)
                 fossil_io_printf("{bold,red}split:{reset} invalid byte size '%s'\n", bytes);
             return 1;
         }
 
-        out = splite_open_part(prefix, part++, is_test);
+        out = split_sublogic_open_part(prefix, part++, is_test);
         if (!out)
             return 1;
 
@@ -177,11 +177,11 @@ int fossil_command_splite(int is_test, int help, const char *lines,
 
             for (i = 0; i < got && status == 0; ++i) {
                 if (used >= (unsigned long)limit) {
-                    if (splite_close_part(&out) != 0) {
+                    if (split_sublogic_close_part(&out) != 0) {
                         out = NULL;
                         status = 1;
                     } else {
-                        out = splite_open_part(prefix, part++, is_test);
+                        out = split_sublogic_open_part(prefix, part++, is_test);
                         if (!out)
                             status = 1;
                         else
@@ -204,7 +204,7 @@ int fossil_command_splite(int is_test, int help, const char *lines,
                 break;
         }
     } else {
-        limit = splite_parse_size(lines);
+        limit = split_sublogic_parse_size(lines);
         if (limit < 0) {
             if (!is_test)
                 fossil_io_printf("{bold,red}split:{reset} invalid line count '%s'\n", lines ? lines : "");
@@ -321,7 +321,7 @@ int fossil_command_splite(int is_test, int help, const char *lines,
                         end = data_size;
                 }
 
-                out = splite_open_part(prefix, chunk, is_test);
+                out = split_sublogic_open_part(prefix, chunk, is_test);
                 if (!out) {
                     if (data)
                         fossil_sys_memory_free(data);
@@ -330,12 +330,12 @@ int fossil_command_splite(int is_test, int help, const char *lines,
                 if (end > start && fossil_io_filesys_file_write(out, data + start, 1, end - start) != end - start) {
                     if (!is_test)
                         fossil_io_printf("{bold,red}split:{reset} error writing output: %s\n", strerror(errno));
-                    splite_close_part(&out);
+                    split_sublogic_close_part(&out);
                     if (data)
                         fossil_sys_memory_free(data);
                     return 1;
                 }
-                if (splite_close_part(&out) != 0) {
+                if (split_sublogic_close_part(&out) != 0) {
                     if (!is_test)
                         fossil_io_printf("{bold,red}split:{reset} error closing output: %s\n", strerror(errno));
                     if (data)
@@ -352,7 +352,7 @@ int fossil_command_splite(int is_test, int help, const char *lines,
         if (limit == 0)
             limit = 1000L;
 
-        out = splite_open_part(prefix, part++, is_test);
+        out = split_sublogic_open_part(prefix, part++, is_test);
         if (!out)
             return 1;
 
@@ -368,11 +368,11 @@ int fossil_command_splite(int is_test, int help, const char *lines,
                     int c = buffer[i];
 
                     if (split_before_next) {
-                        if (splite_close_part(&out) != 0) {
+                        if (split_sublogic_close_part(&out) != 0) {
                             status = 1;
                             break;
                         }
-                        out = splite_open_part(prefix, part++, is_test);
+                        out = split_sublogic_open_part(prefix, part++, is_test);
                         if (!out) {
                             status = 1;
                             break;
@@ -395,8 +395,19 @@ int fossil_command_splite(int is_test, int help, const char *lines,
         }
     }
 
-    if (splite_close_part(&out) != 0)
+    if (split_sublogic_close_part(&out) != 0)
         status = 1;
 
     return status;
+}
+
+int fossil_command_splite(int is_test, int help, const char *lines,
+                          int number, const char *bytes, const char *prefix, int recursive)
+{
+    if (help) {
+        split_subhelp_output(is_test);
+        return 0;
+    }
+
+    return split_internal_impl(is_test, lines, number, bytes, prefix, recursive);
 }

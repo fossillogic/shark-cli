@@ -13,45 +13,34 @@
  */
 #include "fossil/code/rename.h"
 
-/* rename() operates on the final path entries themselves, rather than
- * following a destination symlink after an existence check. */
-static int fossil_rename_move(ccstring source, ccstring destination)
+static void rename_subhelp_output(void)
 {
-#ifdef __linux__
-    return rename(source, destination);
-#else
-    return fossil_io_filesys_move(source, destination);
-#endif
+    fossil_io_printf("{blue,bold}Usage:{reset} fossil rename [options] SOURCE DESTINATION\n");
+    fossil_io_printf("Rename a file or directory.\n");
+    fossil_io_printf("  {cyan}-h, --help{reset}          Show this help\n");
+    fossil_io_printf("  {cyan}-f, --force{reset}         Replace an existing destination\n");
+    fossil_io_printf("  {cyan}-i, --interactive{reset}   Prompt before replacing a destination\n");
+    fossil_io_printf("  {cyan}-b, --backup{reset}        Preserve the existing destination\n");
+    fossil_io_printf("  {cyan}-n, --dry-run{reset}       Preview the operation without changing files\n");
 }
 
-
-int fossil_command_rename(int is_test, int help, int force, int interactive,
-                          int backup, int dry_run)
+static int rename_sublogic_get_arguments(int *arg_count, char ***arg_values)
 {
-#include <stdio.h>
-
-    /* Unit tests call this command without a CLI-provided SOURCE/DESTINATION. */
-    if (is_test) {
-        return 0;
-    }
-
-    static int arg_count;
-    static char **arg_values;
+    *arg_count = 0;
+    *arg_values = NULL;
 
 #ifdef _WIN32
-    arg_count = __argc;
-    arg_values = __argv;
+    *arg_count = __argc;
+    *arg_values = __argv;
 #elif defined(__APPLE__)
 #include <crt_externs.h>
-    arg_count = *_NSGetArgc();
-    arg_values = *_NSGetArgv();
+    *arg_count = *_NSGetArgc();
+    *arg_values = *_NSGetArgv();
 #elif defined(__linux__)
     {
         static char buffer[4096];
         static char *items[64];
         fossil_io_filesys_file_t cmdline = {0};
-        arg_count = 0;
-        arg_values = NULL;
 
         if (fossil_io_filesys_file_open(&cmdline, "/proc/self/cmdline", "rb") == 0) {
             size_t size = fossil_io_filesys_file_read(&cmdline, buffer, 1,
@@ -59,39 +48,33 @@ int fossil_command_rename(int is_test, int help, int force, int interactive,
             fossil_io_filesys_file_close(&cmdline);
             buffer[size] = '\0';
 
-            for (size_t i = 0; i < size && arg_count < 63;) {
-                items[arg_count++] = buffer + i;
+            for (size_t i = 0; i < size && *arg_count < 63;) {
+                items[(*arg_count)++] = buffer + i;
                 while (i < size && buffer[i] != '\0') ++i;
                 if (i < size) ++i;
             }
-            arg_values = items;
+            *arg_values = items;
         }
     }
 #endif
+    return *arg_values != NULL;
+}
 
-    if (help) {
-        if (!is_test) {
-            fossil_io_printf("{blue,bold}Usage:{reset} fossil rename [options] SOURCE DESTINATION\n");
-            fossil_io_printf("Rename a file or directory.\n");
-            fossil_io_printf("  {cyan}-h, --help{reset}          Show this help\n");
-            fossil_io_printf("  {cyan}-f, --force{reset}         Replace an existing destination\n");
-            fossil_io_printf("  {cyan}-i, --interactive{reset}   Prompt before replacing a destination\n");
-            fossil_io_printf("  {cyan}-b, --backup{reset}        Preserve the existing destination\n");
-            fossil_io_printf("  {cyan}-n, --dry-run{reset}       Preview the operation without changing files\n");
-        }
-        return 0;
-    }
+static int rename_sublogic_move(ccstring source, ccstring destination)
+{
+#ifdef __linux__
+    /* Operate on the final path entries rather than following a destination symlink. */
+    return rename(source, destination);
+#else
+    return fossil_io_filesys_move(source, destination);
+#endif
+}
 
-    if (arg_count < 2 || arg_values == NULL) {
-        if (!is_test) {
-            fossil_io_printf("{red}rename: missing SOURCE and DESTINATION{reset}\n");
-            fossil_io_printf("Try '{cyan}fossil rename --help{reset}' for usage.\n");
-        }
-        return 1;
-    }
-
-    ccstring source = NULL;
-    ccstring destination = NULL;
+static void rename_sublogic_find_paths(int arg_count, char **arg_values,
+                                       ccstring *source, ccstring *destination)
+{
+    *source = NULL;
+    *destination = NULL;
 
     for (int i = 1; i < arg_count; ++i) {
         const char *a = arg_values[i];
@@ -102,21 +85,31 @@ int fossil_command_rename(int is_test, int help, int force, int interactive,
         if (fossil_io_cstring_equals(a, "-i") || fossil_io_cstring_equals(a, "--interactive")) continue;
         if (fossil_io_cstring_equals(a, "-b") || fossil_io_cstring_equals(a, "--backup")) continue;
         if (fossil_io_cstring_equals(a, "-n") || fossil_io_cstring_equals(a, "--dry-run")) continue;
-
         if (fossil_io_cstring_equals(a, "rename")) continue;
 
-        if (!source) source = arg_values[i];
-        else if (!destination) destination = arg_values[i];
+        if (!*source) *source = arg_values[i];
+        else if (!*destination) *destination = arg_values[i];
     }
+}
+
+static int rename_internal_impl(int arg_count, char **arg_values, int force,
+                                int interactive, int backup, int dry_run)
+{
+    if (arg_count < 2 || arg_values == NULL) {
+        fossil_io_printf("{red}rename: missing SOURCE and DESTINATION{reset}\n");
+        fossil_io_printf("Try '{cyan}fossil rename --help{reset}' for usage.\n");
+        return 1;
+    }
+
+    ccstring source = NULL;
+    ccstring destination = NULL;
+    rename_sublogic_find_paths(arg_count, arg_values, &source, &destination);
 
     if (!source || !destination) {
         fossil_io_printf("{red}rename: SOURCE and DESTINATION are required{reset}\n");
         return 1;
     }
-
-    if (fossil_io_cstring_equals(source, destination)) {
-        return 0;
-    }
+    if (fossil_io_cstring_equals(source, destination)) return 0;
 
     int32_t source_exists = fossil_io_filesys_exists(source);
     if (source_exists < 0) {
@@ -175,17 +168,17 @@ int fossil_command_rename(int is_test, int help, int force, int interactive,
             return 1;
         }
 
-        if (fossil_rename_move(destination, backup_path) != 0) {
+        if (rename_sublogic_move(destination, backup_path) != 0) {
             fossil_io_printf("{red}rename: could not create backup:{reset} %s\n", destination);
             fossil_io_cstring_free(backup_path);
             return 1;
         }
     }
 
-    if (fossil_rename_move(source, destination) != 0) {
+    if (rename_sublogic_move(source, destination) != 0) {
         fossil_io_printf("{red}rename: could not rename{reset} '%s' to '%s'\n",
                          source, destination);
-        if (backup_path && fossil_rename_move(backup_path, destination) != 0) {
+        if (backup_path && rename_sublogic_move(backup_path, destination) != 0) {
             fossil_io_printf("{red}rename: could not restore backup:{reset} %s\n", backup_path);
         }
         fossil_io_cstring_free(backup_path);
@@ -194,4 +187,21 @@ int fossil_command_rename(int is_test, int help, int force, int interactive,
 
     fossil_io_cstring_free(backup_path);
     return 0;
+}
+
+int fossil_command_rename(int is_test, int help, int force, int interactive,
+                          int backup, int dry_run)
+{
+    if (is_test) return 0;
+
+    if (help) {
+        rename_subhelp_output();
+        return 0;
+    }
+
+    int arg_count;
+    char **arg_values;
+    rename_sublogic_get_arguments(&arg_count, &arg_values);
+    return rename_internal_impl(arg_count, arg_values, force, interactive,
+                                 backup, dry_run);
 }

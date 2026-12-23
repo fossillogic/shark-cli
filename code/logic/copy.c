@@ -49,9 +49,23 @@ typedef struct
     int failed;
 } fossil_copy_checksum_ctx_t;
 
+static void copy_subhelp_output(void)
+{
+    fossil_io_printf("{blue,bold}Usage:{reset} fossil copy [OPTIONS] SOURCE DESTINATION\n");
+    fossil_io_printf("  {cyan}-r, --recursive{reset}       Copy directories recursively\n");
+    fossil_io_printf("  {cyan}-u, --update{reset}          Copy only when the source is newer\n");
+    fossil_io_printf("  {cyan}-p, --parents{reset}         Preserve parent directory paths\n");
+    fossil_io_printf("  {cyan}-c, --checksum{reset}        Verify copied file contents\n");
+    fossil_io_printf("  {cyan}-P, --progress{reset}        Report copy progress\n");
+    fossil_io_printf("  {cyan}-i, --interactive{reset}     Ask before overwriting\n");
+    fossil_io_printf("  {cyan}-f, --force{reset}           Overwrite without restrictions\n");
+    fossil_io_printf("  {cyan}-x, --exclude PATTERN{reset} Exclude matching paths\n");
+    fossil_io_printf("  {cyan}-I, --include PATTERN{reset} Include matching paths\n");
+}
+
 #ifndef _WIN32
 /* Resolve each component from a directory descriptor, refusing symlinks. */
-static int fossil_copy_open_directory(const char *path, bool create)
+static int copy_sublogic_open_directory(const char *path, bool create)
 {
     if (!path || !*path)
         return -1;
@@ -106,7 +120,7 @@ static int fossil_copy_open_directory(const char *path, bool create)
     return current;
 }
 
-static int fossil_copy_file_safely(const char *source, const char *destination)
+static int copy_sublogic_file_safely(const char *source, const char *destination)
 {
     if (!source || !destination)
         return 1;
@@ -154,7 +168,7 @@ static int fossil_copy_file_safely(const char *source, const char *destination)
     strcpy(source_name, source_leaf);
     strcpy(destination_name, destination_leaf);
 
-    int source_dir = fossil_copy_open_directory(source_parent, false);
+    int source_dir = copy_sublogic_open_directory(source_parent, false);
     if (source_dir < 0)
         return 1;
     int source_fd = openat(source_dir, source_name,
@@ -169,7 +183,7 @@ static int fossil_copy_file_safely(const char *source, const char *destination)
         return 1;
     }
 
-    int destination_dir = fossil_copy_open_directory(destination_parent, true);
+    int destination_dir = copy_sublogic_open_directory(destination_parent, true);
     if (destination_dir < 0)
     {
         close(source_fd);
@@ -227,14 +241,14 @@ static int fossil_copy_file_safely(const char *source, const char *destination)
     return result;
 }
 #else
-static int fossil_copy_file_safely(const char *source, const char *destination)
+static int copy_sublogic_file_safely(const char *source, const char *destination)
 {
     return fossil_io_filesys_copy(source, destination, true);
 }
 #endif
 
-static int fossil_copy_regex_matches(fossil_io_regex_t *regex, const char *text,
-                                     fossil_copy_checksum_ctx_t *ctx)
+static int copy_sublogic_regex_matches(fossil_io_regex_t *regex, const char *text,
+                                       fossil_copy_checksum_ctx_t *ctx)
 {
     if (!regex)
         return 0;
@@ -244,20 +258,20 @@ static int fossil_copy_regex_matches(fossil_io_regex_t *regex, const char *text,
     return result > 0;
 }
 
-static int fossil_copy_pattern_matches(fossil_io_regex_t *regex,
-                                       const char *relative,
-                                       fossil_copy_checksum_ctx_t *ctx)
+static int copy_sublogic_pattern_matches(fossil_io_regex_t *regex,
+                                         const char *relative,
+                                         fossil_copy_checksum_ctx_t *ctx)
 {
     if (!regex)
         return 0;
-    if (fossil_copy_regex_matches(regex, relative, ctx))
+    if (copy_sublogic_regex_matches(regex, relative, ctx))
         return 1;
 
     const char *basename = relative;
     for (const char *p = relative; *p; ++p)
         if (*p == '/' || *p == '\\')
             basename = p + 1;
-    if (basename != relative && fossil_copy_regex_matches(regex, basename, ctx))
+    if (basename != relative && copy_sublogic_regex_matches(regex, basename, ctx))
         return 1;
 
     /* A regex matching a directory prefix also applies to its descendants. */
@@ -270,23 +284,23 @@ static int fossil_copy_pattern_matches(fossil_io_regex_t *regex,
             {
                 memcpy(prefix, relative, length);
                 prefix[length] = '\0';
-                if (fossil_copy_regex_matches(regex, prefix, ctx))
+                if (copy_sublogic_regex_matches(regex, prefix, ctx))
                     return 1;
             }
         }
     return 0;
 }
 
-static int fossil_copy_path_selected(const char *relative,
-                                     fossil_copy_checksum_ctx_t *ctx)
+static int copy_sublogic_path_selected(const char *relative,
+                                       fossil_copy_checksum_ctx_t *ctx)
 {
-    if (fossil_copy_pattern_matches(ctx->exclude_regex, relative, ctx))
+    if (copy_sublogic_pattern_matches(ctx->exclude_regex, relative, ctx))
         return 0;
     return !ctx->include_regex ||
-           fossil_copy_pattern_matches(ctx->include_regex, relative, ctx);
+           copy_sublogic_pattern_matches(ctx->include_regex, relative, ctx);
 }
 
-static int fossil_copy_regex_init(fossil_copy_checksum_ctx_t *ctx)
+static int copy_sublogic_regex_init(fossil_copy_checksum_ctx_t *ctx)
 {
     const char **options = NULL;
     char *error = NULL;
@@ -318,7 +332,7 @@ static int fossil_copy_regex_init(fossil_copy_checksum_ctx_t *ctx)
     return 0;
 }
 
-static void fossil_copy_regex_destroy(fossil_copy_checksum_ctx_t *ctx)
+static void copy_sublogic_regex_destroy(fossil_copy_checksum_ctx_t *ctx)
 {
     fossil_io_regex_free(ctx->exclude_regex);
     fossil_io_regex_free(ctx->include_regex);
@@ -326,8 +340,8 @@ static void fossil_copy_regex_destroy(fossil_copy_checksum_ctx_t *ctx)
     ctx->include_regex = NULL;
 }
 
-static int fossil_copy_filtered_entry(const fossil_io_filesys_obj_t *entry,
-                                      void *user_data)
+static int copy_sublogic_filtered_entry(const fossil_io_filesys_obj_t *entry,
+                                        void *user_data)
 {
     fossil_copy_checksum_ctx_t *ctx = (fossil_copy_checksum_ctx_t *)user_data;
     if (!entry || !ctx)
@@ -347,7 +361,7 @@ static int fossil_copy_filtered_entry(const fossil_io_filesys_obj_t *entry,
         ++relative;
 
     if (entry->type != FOSSIL_FILESYS_TYPE_FILE ||
-        !fossil_copy_path_selected(relative, ctx))
+        !copy_sublogic_path_selected(relative, ctx))
         return 0;
 
     char destination[FOSSIL_FILESYS_MAX_PATH];
@@ -380,7 +394,7 @@ static int fossil_copy_filtered_entry(const fossil_io_filesys_obj_t *entry,
             return 1;
         }
     }
-    if (fossil_copy_file_safely(path, destination) != 0)
+    if (copy_sublogic_file_safely(path, destination) != 0)
     {
         ctx->failed = 1;
         return 1;
@@ -388,7 +402,7 @@ static int fossil_copy_filtered_entry(const fossil_io_filesys_obj_t *entry,
     return 0;
 }
 
-static int fossil_copy_verify_entry(const fossil_io_filesys_obj_t *entry, void *user_data)
+static int copy_sublogic_verify_entry(const fossil_io_filesys_obj_t *entry, void *user_data)
 {
     fossil_copy_checksum_ctx_t *ctx = (fossil_copy_checksum_ctx_t *)user_data;
     if (!entry || entry->type != FOSSIL_FILESYS_TYPE_FILE)
@@ -408,7 +422,7 @@ static int fossil_copy_verify_entry(const fossil_io_filesys_obj_t *entry, void *
     while (*relative == FOSSIL_FILESYS_PATHSEP)
         ++relative;
 
-    if (!fossil_copy_path_selected(relative, ctx))
+    if (!copy_sublogic_path_selected(relative, ctx))
         return 0;
 
     char destination[FOSSIL_FILESYS_MAX_PATH];
@@ -438,9 +452,9 @@ static int fossil_copy_verify_entry(const fossil_io_filesys_obj_t *entry, void *
     return 0;
 }
 
-int fossil_command_copy(int is_test, int help, int recursive, int update,
-                        int parents, int checksum, int progress, int interactive, int force,
-                        const char *exclude, const char *include)
+static int copy_internal_impl(int is_test, int help, int recursive, int update,
+                              int parents, int checksum, int progress, int interactive, int force,
+                              const char *exclude, const char *include)
 {
 #ifdef _WIN32
     if (is_test)
@@ -464,16 +478,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
 #endif
     if (help)
     {
-        fossil_io_printf("{blue,bold}Usage:{reset} fossil copy [OPTIONS] SOURCE DESTINATION\n");
-        fossil_io_printf("  {cyan}-r, --recursive{reset}       Copy directories recursively\n");
-        fossil_io_printf("  {cyan}-u, --update{reset}          Copy only when the source is newer\n");
-        fossil_io_printf("  {cyan}-p, --parents{reset}         Preserve parent directory paths\n");
-        fossil_io_printf("  {cyan}-c, --checksum{reset}        Verify copied file contents\n");
-        fossil_io_printf("  {cyan}-P, --progress{reset}        Report copy progress\n");
-        fossil_io_printf("  {cyan}-i, --interactive{reset}     Ask before overwriting\n");
-        fossil_io_printf("  {cyan}-f, --force{reset}           Overwrite without restrictions\n");
-        fossil_io_printf("  {cyan}-x, --exclude PATTERN{reset} Exclude matching paths\n");
-        fossil_io_printf("  {cyan}-I, --include PATTERN{reset} Include matching paths\n");
+        copy_subhelp_output();
         return 0;
     }
 
@@ -649,7 +654,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
         }
 
     #ifndef _WIN32
-        int destination_dir = fossil_copy_open_directory(destination_path, true);
+        int destination_dir = copy_sublogic_open_directory(destination_path, true);
         if (destination_dir >= 0)
             close(destination_dir);
         if (destination_dir < 0)
@@ -679,16 +684,16 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             ctx.source_root_len = fossil_io_cstring_length(source_root);
             ctx.exclude = exclude;
             ctx.include = include;
-            if (fossil_copy_regex_init(&ctx) != 0)
+            if (copy_sublogic_regex_init(&ctx) != 0)
             {
                 free(argv_storage);
                 return 1;
             }
             copy_result = fossil_io_filesys_dir_walk(operands[0],
-                                                      fossil_copy_filtered_entry, &ctx);
+                                                      copy_sublogic_filtered_entry, &ctx);
             if (ctx.failed)
                 copy_result = 1;
-            fossil_copy_regex_destroy(&ctx);
+            copy_sublogic_regex_destroy(&ctx);
         }
         else
             copy_result = fossil_io_filesys_dir_merge(operands[0], destination_path,
@@ -718,7 +723,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
             ctx.source_root_len = fossil_io_cstring_length(source_root);
             ctx.exclude = exclude;
             ctx.include = include;
-            if (fossil_io_filesys_dir_walk(operands[0], fossil_copy_verify_entry, &ctx) != 0 || ctx.failed)
+            if (fossil_io_filesys_dir_walk(operands[0], copy_sublogic_verify_entry, &ctx) != 0 || ctx.failed)
             {
                 fossil_io_fprintf(FOSSIL_STDERR, "copy: directory checksum verification failed\n");
                 free(argv_storage);
@@ -727,7 +732,11 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
         }
 
         if (progress)
+        {
+            fossil_fi_widget_show_progress(100);
+            fossil_io_printf("\n");
             fossil_io_printf("{green}Copied directory{reset} '%s' to '%s'\n", operands[0], destination_path);
+        }
 
         (void)destination_info;
         free(argv_storage);
@@ -744,7 +753,7 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
         }
     }
 
-    if (fossil_copy_file_safely(operands[0], operands[1]) != 0)
+    if (copy_sublogic_file_safely(operands[0], operands[1]) != 0)
     {
         fossil_io_fprintf(FOSSIL_STDERR, "copy: cannot copy '%s' to '%s'\n", operands[0], operands[1]);
         free(argv_storage);
@@ -766,8 +775,20 @@ int fossil_command_copy(int is_test, int help, int recursive, int update,
     }
 
     if (progress)
+    {
+        fossil_fi_widget_show_progress(100);
+        fossil_io_printf("\n");
         fprintf(stdout, "Copied '%s' to '%s'\n", operands[0], operands[1]);
+    }
 
     free(argv_storage);
     return 0;
+}
+
+int fossil_command_copy(int is_test, int help, int recursive, int update,
+                        int parents, int checksum, int progress, int interactive, int force,
+                        const char *exclude, const char *include)
+{
+    return copy_internal_impl(is_test, help, recursive, update, parents, checksum,
+                              progress, interactive, force, exclude, include);
 }

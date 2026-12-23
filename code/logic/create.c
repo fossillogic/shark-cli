@@ -14,7 +14,7 @@
 #include "fossil/code/create.h"
 #include <errno.h>
 
-static void fossil_print_create_help(int is_test)
+static void fossil_create_subhelp_output(int is_test)
 {
     if (is_test)
         return;
@@ -26,7 +26,7 @@ static void fossil_print_create_help(int is_test)
     fossil_io_printf("  {cyan}-m, --mode MODE{reset}  Permissions (for example, 755 or 0755)\n");
 }
 
-static int fossil_parse_mode(const char *text, unsigned int *mode)
+static int fossil_create_sublogic_parse_mode(const char *text, unsigned int *mode)
 {
     char *end = NULL;
     unsigned long value;
@@ -43,16 +43,16 @@ static int fossil_parse_mode(const char *text, unsigned int *mode)
     return 0;
 }
 
-int fossil_command_create(int is_test, int help, int parents,
-                          const char *type, const char *mode)
+static int fossil_create_internal_impl(int is_test, int help, int parents,
+                                       const char *type, const char *mode)
 {
     const char *path = type;
     int is_directory = 0;
     unsigned int permissions = 0;
-    int has_permissions = fossil_parse_mode(mode, &permissions) == 0;
+    int has_permissions = fossil_create_sublogic_parse_mode(mode, &permissions) == 0;
 
     if (help) {
-        fossil_print_create_help(is_test);
+        fossil_create_subhelp_output(is_test);
         return 0;
     }
 
@@ -113,4 +113,10 @@ int fossil_command_create(int is_test, int help, int parents,
     }
 
     return 0;
+}
+
+int fossil_command_create(int is_test, int help, int parents,
+                          const char *type, const char *mode)
+{
+    return fossil_create_internal_impl(is_test, help, parents, type, mode);
 }

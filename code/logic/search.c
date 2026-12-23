@@ -13,19 +13,35 @@
  */
 #include "fossil/code/search.h"
 
-static int fossil_search_tolower(int c)
+static void fossil_search_subhelp_output(int is_test)
+{
+    if (is_test)
+        return;
+    fossil_io_printf("{blue,bold}Usage:{reset} fossil search [options]\n");
+    fossil_io_printf("  {cyan}-h, --help{reset}              Show this help\n");
+    fossil_io_printf("  {cyan}-r, --recursive{reset}         Search subdirectories\n");
+    fossil_io_printf("  {cyan}-n, --name NAME{reset}         Filter names using a regular expression\n");
+    fossil_io_printf("  {cyan}-c, --content TEXT{reset}      Filter file content using a regular expression\n");
+    fossil_io_printf("  {cyan}-i, --ignore-case{reset}       Match names and content case-insensitively\n");
+    fossil_io_printf("  {cyan}-T, --type TYPE{reset}         Filter by file, dir, hidden, or links\n");
+    fossil_io_printf("  {cyan}-s, --size SIZE{reset}         Filter by size\n");
+    fossil_io_printf("  {cyan}-d, --max-depth DEPTH{reset}   Limit recursive search depth\n");
+}
+
+static int fossil_search_sublogic_tolower(int c)
 {
     return tolower((unsigned char)c);
 }
 
-static void fossil_search_memory_free(void *pointer)
+static void fossil_search_sublogic_memory_free(void *pointer)
 {
     if (pointer)
         fossil_sys_memory_free(pointer);
 }
 
-static int fossil_search_name_match(const char *text, const char *pattern,
-                                    int ignore_case)
+static int fossil_search_sublogic_name_match(const char *text,
+                                             const char *pattern,
+                                             int ignore_case)
 {
     fossil_io_regex_t *regex;
     const char *options[] = { "icase", cnullptr };
@@ -43,8 +59,8 @@ static int fossil_search_name_match(const char *text, const char *pattern,
     }
 }
 
-static unsigned long long fossil_search_parse_size(const char *spec,
-                                                    char *relation)
+static unsigned long long fossil_search_sublogic_parse_size(
+    const char *spec, char *relation)
 {
     unsigned long long value = 0;
     char *end;
@@ -84,7 +100,7 @@ static unsigned long long fossil_search_parse_size(const char *spec,
     value = strtoull(spec, &end, 10);
     if (end && *end) {
         unsigned long long unit = 1;
-        char suffix = (char)fossil_search_tolower(*end);
+        char suffix = (char)fossil_search_sublogic_tolower(*end);
         if (suffix == 'k') unit = 1024ULL;
         else if (suffix == 'm') unit = 1024ULL * 1024ULL;
         else if (suffix == 'g') unit = 1024ULL * 1024ULL * 1024ULL;
@@ -97,8 +113,8 @@ static unsigned long long fossil_search_parse_size(const char *spec,
     return value;
 }
 
-static unsigned long long fossil_search_parse_size_value(const char *spec,
-                                                         char **end)
+static unsigned long long fossil_search_sublogic_parse_size_value(
+    const char *spec, char **end)
 {
     unsigned long long value;
     char *parsed_end;
@@ -108,7 +124,7 @@ static unsigned long long fossil_search_parse_size_value(const char *spec,
     value = strtoull(spec, &parsed_end, 10);
     if (parsed_end != spec && parsed_end && *parsed_end) {
         unsigned long long unit = 1;
-        char suffix = (char)fossil_search_tolower(*parsed_end);
+        char suffix = (char)fossil_search_sublogic_tolower(*parsed_end);
         if (suffix == 'k') unit = 1024ULL;
         else if (suffix == 'm') unit = 1024ULL * 1024ULL;
         else if (suffix == 'g') unit = 1024ULL * 1024ULL * 1024ULL;
@@ -126,8 +142,8 @@ static unsigned long long fossil_search_parse_size_value(const char *spec,
     return value;
 }
 
-static int fossil_search_size_match(const char *spec,
-                                    unsigned long long size)
+static int fossil_search_sublogic_size_match(const char *spec,
+                                             unsigned long long size)
 {
     char relation;
     unsigned long long wanted;
@@ -142,7 +158,7 @@ static int fossil_search_size_match(const char *spec,
     while (isspace((unsigned char)*spec))
         ++spec;
 
-    low = fossil_search_parse_size_value(spec, &end);
+    low = fossil_search_sublogic_parse_size_value(spec, &end);
     if (end && *end) {
         while (isspace((unsigned char)*end))
             ++end;
@@ -154,7 +170,7 @@ static int fossil_search_size_match(const char *spec,
                 ++separator;
             while (isspace((unsigned char)*separator))
                 ++separator;
-            high = fossil_search_parse_size_value(separator, &end);
+            high = fossil_search_sublogic_parse_size_value(separator, &end);
             if (low > high) {
                 unsigned long long swap = low;
                 low = high;
@@ -167,7 +183,7 @@ static int fossil_search_size_match(const char *spec,
         }
     }
 
-    wanted = fossil_search_parse_size(spec, &relation);
+    wanted = fossil_search_sublogic_parse_size(spec, &relation);
     if (relation == '+')
         return size >= wanted;
     if (relation == '-')
@@ -183,7 +199,7 @@ static int fossil_search_size_match(const char *spec,
     return size == wanted;
 }
 
-static int fossil_search_type_requests_hidden(const char *type)
+static int fossil_search_sublogic_type_requests_hidden(const char *type)
 {
     const char *part;
 
@@ -218,12 +234,13 @@ static int fossil_search_type_requests_hidden(const char *type)
     return 0;
 }
 
-static int fossil_search_type_match(const char *type, int is_directory,
-                                    int is_link, int is_hidden)
+static int fossil_search_sublogic_type_match(const char *type,
+                                             int is_directory, int is_link,
+                                             int is_hidden)
 {
     const char *part;
 
-    if (is_hidden && !fossil_search_type_requests_hidden(type))
+    if (is_hidden && !fossil_search_sublogic_type_requests_hidden(type))
         return 0;
     if (!type || !*type)
         return 1;
@@ -279,9 +296,9 @@ static int fossil_search_type_match(const char *type, int is_directory,
     return 0;
 }
 
-static int fossil_search_content_match(const char *path,
-                                       const char *needle,
-                                       int ignore_case)
+static int fossil_search_sublogic_content_match(const char *path,
+                                                const char *needle,
+                                                int ignore_case)
 {
     fossil_io_filesys_file_t file;
     fossil_io_regex_t *regex;
@@ -305,7 +322,7 @@ static int fossil_search_content_match(const char *path,
 
     memset(&file, 0, sizeof(file));
     if (fossil_io_filesys_file_open(&file, path, "rb") != 0) {
-        fossil_search_memory_free(buffer);
+        fossil_search_sublogic_memory_free(buffer);
         fossil_io_regex_free(regex);
         return 0;
     }
@@ -321,7 +338,7 @@ static int fossil_search_content_match(const char *path,
             if (!larger)
                 break;
             memcpy(larger, buffer, length);
-            fossil_search_memory_free(buffer);
+            fossil_search_sublogic_memory_free(buffer);
             buffer = larger;
             capacity = new_capacity;
         }
@@ -334,21 +351,21 @@ static int fossil_search_content_match(const char *path,
     buffer[length] = '\0';
     result = fossil_io_regex_match(regex, buffer, cnullptr) > 0;
 
-    fossil_search_memory_free(buffer);
+    fossil_search_sublogic_memory_free(buffer);
     fossil_io_regex_free(regex);
     return result;
 }
 
-static void fossil_search_directory(const char *directory,
-                                    int recursive,
-                                    const char *name,
-                                    const char *content,
-                                    int ignore_case,
-                                    const char *type,
-                                    const char *size,
-                                    int max_depth,
-                                    int depth,
-                                    int is_test)
+static void fossil_search_internal_impl(const char *directory,
+                                        int recursive,
+                                        const char *name,
+                                        const char *content,
+                                        int ignore_case,
+                                        const char *type,
+                                        const char *size,
+                                        int max_depth,
+                                        int depth,
+                                        int is_test)
 {
     fossil_io_filesys_obj_t *entries;
     size_t capacity = 64;
@@ -378,7 +395,7 @@ static void fossil_search_directory(const char *directory,
             if (!larger)
                 break;
             memcpy(larger, entries, count * sizeof(*entries));
-            fossil_search_memory_free(entries);
+            fossil_search_sublogic_memory_free(entries);
             entries = larger;
         }
     }
@@ -398,10 +415,10 @@ static void fossil_search_directory(const char *directory,
         is_hidden = entry_name[0] == '.';
 
         if (is_directory) {
-            if (fossil_search_type_match(type, 1, 0, is_hidden) &&
-                (!name || fossil_search_name_match(entry_name, name, ignore_case)) &&
-                !content && fossil_search_size_match(size,
-                                                     (unsigned long long)entry->size)) {
+            if (fossil_search_sublogic_type_match(type, 1, 0, is_hidden) &&
+                (!name || fossil_search_sublogic_name_match(entry_name, name, ignore_case)) &&
+                !content && fossil_search_sublogic_size_match(
+                                size, (unsigned long long)entry->size)) {
                 const char *label = is_hidden ? "HIDDEN" : "_DIR__";
                 if (!is_test) {
                     if (size)
@@ -414,16 +431,16 @@ static void fossil_search_directory(const char *directory,
                 }
             }
             if (recursive && (max_depth <= 0 || depth < max_depth) &&
-                (!is_hidden || fossil_search_type_requests_hidden(type)))
-                fossil_search_directory(entry->path, recursive, name, content,
-                                        ignore_case, type, size, max_depth,
-                                        depth + 1, is_test);
+                (!is_hidden || fossil_search_sublogic_type_requests_hidden(type)))
+                fossil_search_internal_impl(entry->path, recursive, name, content,
+                                            ignore_case, type, size, max_depth,
+                                            depth + 1, is_test);
         } else if ((is_file || is_link) &&
-                   fossil_search_type_match(type, 0, is_link, is_hidden) &&
-                   (!name || fossil_search_name_match(entry_name, name, ignore_case)) &&
-                   fossil_search_size_match(size,
-                                            (unsigned long long)entry->size) &&
-                   fossil_search_content_match(entry->path, content, ignore_case)) {
+                   fossil_search_sublogic_type_match(type, 0, is_link, is_hidden) &&
+                   (!name || fossil_search_sublogic_name_match(entry_name, name, ignore_case)) &&
+                   fossil_search_sublogic_size_match(
+                       size, (unsigned long long)entry->size) &&
+                   fossil_search_sublogic_content_match(entry->path, content, ignore_case)) {
             const char *label = is_hidden ? "HIDDEN" : (is_link ? "_LINK_" : "_FILE_");
             if (!is_test) {
                 if (size)
@@ -436,7 +453,7 @@ static void fossil_search_directory(const char *directory,
             }
         }
     }
-    fossil_search_memory_free(entries);
+    fossil_search_sublogic_memory_free(entries);
 }
 
 int fossil_command_search(int is_test, int help, int recursive,
@@ -444,21 +461,11 @@ int fossil_command_search(int is_test, int help, int recursive,
                           const char *type, const char *size, int max_depth)
 {
     if (help) {
-        if (is_test)
-            return 0;
-        fossil_io_printf("{blue,bold}Usage:{reset} fossil search [options]\n");
-        fossil_io_printf("  {cyan}-h, --help{reset}              Show this help\n");
-        fossil_io_printf("  {cyan}-r, --recursive{reset}         Search subdirectories\n");
-        fossil_io_printf("  {cyan}-n, --name NAME{reset}         Filter names using a regular expression\n");
-        fossil_io_printf("  {cyan}-c, --content TEXT{reset}      Filter file content using a regular expression\n");
-        fossil_io_printf("  {cyan}-i, --ignore-case{reset}       Match names and content case-insensitively\n");
-        fossil_io_printf("  {cyan}-T, --type TYPE{reset}         Filter by file, dir, hidden, or links\n");
-        fossil_io_printf("  {cyan}-s, --size SIZE{reset}         Filter by size\n");
-        fossil_io_printf("  {cyan}-d, --max-depth DEPTH{reset}   Limit recursive search depth\n");
+        fossil_search_subhelp_output(is_test);
         return 0;
     }
 
-    fossil_search_directory(".", recursive, name, content, ignore_case,
-                            type, size, max_depth, 0, is_test);
+    fossil_search_internal_impl(".", recursive, name, content, ignore_case,
+                                type, size, max_depth, 0, is_test);
     return fossil_io_code("system.ok");
 }

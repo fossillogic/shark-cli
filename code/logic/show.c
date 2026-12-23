@@ -38,12 +38,27 @@ typedef struct {
     int is_link;
 } show_entry;
 
-static int show_is_hidden(const char *name)
+static void show_subhelp_output(void)
+{
+    fossil_io_printf("{blue,bold}Usage:{reset} fossil show [options]\n");
+    fossil_io_printf("  {cyan}-h, --help{reset}              Show this help\n");
+    fossil_io_printf("  {cyan}-a, --all{reset}               Include hidden entries\n");
+    fossil_io_printf("  {cyan}-l, --long{reset}              Use detailed output\n");
+    fossil_io_printf("  {cyan}-r, --recursive{reset}         Traverse subdirectories\n");
+    fossil_io_printf("  {cyan}-t, --time{reset}              Sort by modification time\n");
+    fossil_io_printf("  {cyan}-m, --match REGEX{reset}       Filter names using a regular expression\n");
+    fossil_io_printf("  {cyan}-s, --size SIZE{reset}         Filter size (small, medium, large, or bytes)\n");
+    fossil_io_printf("  {cyan}-T, --type TYPE{reset}         Filter by file or dir\n");
+    fossil_io_printf("  {cyan}-d, --depth DEPTH{reset}       Limit recursive traversal depth\n");
+    fossil_io_printf("  {cyan}--human-readable{reset}        Display human-readable sizes\n");
+}
+
+static int show_sublogic_is_hidden(const char *name)
 {
     return name[0] == '.';
 }
 
-static int show_regex_match(const fossil_io_regex_t *regex, const char *text)
+static int show_sublogic_regex_match(const fossil_io_regex_t *regex, const char *text)
 {
     fossil_io_regex_match_t *match = NULL;
     int result;
@@ -56,7 +71,7 @@ static int show_regex_match(const fossil_io_regex_t *regex, const char *text)
     return result > 0;
 }
 
-static char *show_join_path(const char *a, const char *b)
+static char *show_sublogic_join_path(const char *a, const char *b)
 {
     size_t la = fossil_io_cstring_length(a);
     size_t lb = fossil_io_cstring_length(b);
@@ -78,7 +93,7 @@ static char *show_join_path(const char *a, const char *b)
     return path;
 }
 
-static int show_type_requests_hidden(const char *type)
+static int show_sublogic_type_requests_hidden(const char *type)
 {
     const char *part;
 
@@ -111,12 +126,12 @@ static int show_type_requests_hidden(const char *type)
     return 0;
 }
 
-static int show_type_allowed(int is_dir, int is_link, const char *name, const char *type)
+static int show_sublogic_type_allowed(int is_dir, int is_link, const char *name, const char *type)
 {
     const char *part;
-    int is_hidden = show_is_hidden(name);
+    int is_hidden = show_sublogic_is_hidden(name);
 
-    if (is_hidden && !show_type_requests_hidden(type))
+    if (is_hidden && !show_sublogic_type_requests_hidden(type))
         return 0;
     if (!type || !*type)
         return 1;
@@ -173,7 +188,7 @@ static int show_type_allowed(int is_dir, int is_link, const char *name, const ch
     return 0;
 }
 
-static int show_size_allowed(long long value, const char *size)
+static int show_sublogic_size_allowed(long long value, const char *size)
 {
     char *end;
     long long limit;
@@ -195,7 +210,7 @@ static int show_size_allowed(long long value, const char *size)
     return 1;
 }
 
-static void show_human_size(long long bytes, char *out, size_t out_size)
+static void show_sublogic_human_size(long long bytes, char *out, size_t out_size)
 {
     static const char *units[] = {"B", "KB", "MB", "GB", "TB"};
     double value = (double)bytes;
@@ -211,7 +226,7 @@ static void show_human_size(long long bytes, char *out, size_t out_size)
         snprintf(out, out_size, "%.1f %s", value, units[unit]);
 }
 
-static void show_free_entries(show_entry *entries, size_t count)
+static void show_sublogic_free_entries(show_entry *entries, size_t count)
 {
     size_t i;
     for (i = 0; i < count; ++i) {
@@ -223,7 +238,7 @@ static void show_free_entries(show_entry *entries, size_t count)
         fossil_sys_memory_free(entries);
 }
 
-static int show_entry_compare(const void *left, const void *right)
+static int show_sublogic_entry_compare(const void *left, const void *right)
 {
     const show_entry *a = (const show_entry *)left;
     const show_entry *b = (const show_entry *)right;
@@ -232,14 +247,14 @@ static int show_entry_compare(const void *left, const void *right)
     return fossil_io_cstring_compare(a->name, b->name);
 }
 
-static int show_name_compare(const void *left, const void *right)
+static int show_sublogic_name_compare(const void *left, const void *right)
 {
     const show_entry *a = (const show_entry *)left;
     const show_entry *b = (const show_entry *)right;
     return fossil_io_cstring_compare(a->name, b->name);
 }
 
-static int show_scan_dir(const char *dir, int all, int long_format,
+static int show_sublogic_scan_dir(const char *dir, int all, int long_format,
                          int human_readable, int recursive, int time,
                          const fossil_io_regex_t *regex, const char *size, const char *type,
                          int depth, int current_depth, int is_test)
@@ -286,15 +301,15 @@ static int show_scan_dir(const char *dir, int all, int long_format,
 
         if (fossil_io_filesys_basename(objects[i].path, name, sizeof(name)) != 0)
             continue;
-        if (!all && show_is_hidden(name) &&
+        if (!all && show_sublogic_is_hidden(name) &&
             (!type || fossil_io_cstring_case_compare(type, "hidden")))
             continue;
-        if (!show_regex_match(regex, name) ||
-            !show_type_allowed(is_dir, is_link, name, type) ||
-            !show_size_allowed((long long)objects[i].size, size))
+        if (!show_sublogic_regex_match(regex, name) ||
+            !show_sublogic_type_allowed(is_dir, is_link, name, type) ||
+            !show_sublogic_size_allowed((long long)objects[i].size, size))
             continue;
 
-        full = objects[i].path[0] ? fossil_io_cstring_dup(objects[i].path) : show_join_path(dir, name);
+        full = objects[i].path[0] ? fossil_io_cstring_dup(objects[i].path) : show_sublogic_join_path(dir, name);
         if (!full)
             continue;
         entries[count].name = fossil_io_cstring_dup(name);
@@ -314,12 +329,12 @@ static int show_scan_dir(const char *dir, int all, int long_format,
         fossil_sys_memory_free(objects);
 
     if (time)
-        qsort(entries, count, sizeof(*entries), show_entry_compare);
+        qsort(entries, count, sizeof(*entries), show_sublogic_entry_compare);
     else
-        qsort(entries, count, sizeof(*entries), show_name_compare);
+        qsort(entries, count, sizeof(*entries), show_sublogic_name_compare);
 
     for (i = 0; i < count; ++i) {
-        const char *label = show_is_hidden(entries[i].name) ? "HIDDEN" :
+        const char *label = show_sublogic_is_hidden(entries[i].name) ? "HIDDEN" :
                             (entries[i].is_dir ? "_DIR__" :
                              (entries[i].is_link ? "_LINK_" : "_FILE_"));
 
@@ -337,7 +352,7 @@ static int show_scan_dir(const char *dir, int all, int long_format,
                 strcpy(date, "unknown");
 
             if (human_readable)
-                show_human_size(entries[i].file_size, size_text, sizeof(size_text));
+                show_sublogic_human_size(entries[i].file_size, size_text, sizeof(size_text));
             else
                 snprintf(size_text, sizeof(size_text), "%lld", entries[i].file_size);
 
@@ -345,7 +360,7 @@ static int show_scan_dir(const char *dir, int all, int long_format,
                              label, entries[i].path, size_text, date);
         } else if (human_readable) {
             char size_text[32];
-            show_human_size(entries[i].file_size, size_text, sizeof(size_text));
+            show_sublogic_human_size(entries[i].file_size, size_text, sizeof(size_text));
             fossil_io_printf("{blue,bold}[%s]{cyan} %s {dim}(%s){reset}\n",
                              label, entries[i].path, size_text);
         } else {
@@ -357,41 +372,24 @@ static int show_scan_dir(const char *dir, int all, int long_format,
     if (recursive && (depth < 0 || current_depth < depth)) {
         for (i = 0; i < count; ++i) {
             if (entries[i].is_dir)
-                show_scan_dir(entries[i].path, all, long_format, human_readable,
+                show_sublogic_scan_dir(entries[i].path, all, long_format, human_readable,
                               recursive, time, regex, size, type, depth,
                               current_depth + 1, is_test);
         }
     }
 
-    show_free_entries(entries, count);
+    show_sublogic_free_entries(entries, count);
     return 0;
 }
 
-/**
- * @brief Display files and directories in the requested form.
- */
-int fossil_command_show(int is_test, int help, int all, int long_format,
-                        int human_readable, int recursive, int time, const char *match,
-                        const char *size, const char *type, int depth)
+static int show_internal_impl(int is_test, int all, int long_format,
+                              int human_readable, int recursive, int time,
+                              const char *match, const char *size, const char *type,
+                              int depth)
 {
     fossil_io_regex_t *regex = NULL;
     char *regex_error = NULL;
     int result;
-
-    if (help && !is_test) {
-        fossil_io_printf("{blue,bold}Usage:{reset} fossil show [options]\n");
-        fossil_io_printf("  {cyan}-h, --help{reset}              Show this help\n");
-        fossil_io_printf("  {cyan}-a, --all{reset}               Include hidden entries\n");
-        fossil_io_printf("  {cyan}-l, --long{reset}              Use detailed output\n");
-        fossil_io_printf("  {cyan}-r, --recursive{reset}         Traverse subdirectories\n");
-        fossil_io_printf("  {cyan}-t, --time{reset}              Sort by modification time\n");
-        fossil_io_printf("  {cyan}-m, --match REGEX{reset}       Filter names using a regular expression\n");
-        fossil_io_printf("  {cyan}-s, --size SIZE{reset}         Filter size (small, medium, large, or bytes)\n");
-        fossil_io_printf("  {cyan}-T, --type TYPE{reset}         Filter by file or dir\n");
-        fossil_io_printf("  {cyan}-d, --depth DEPTH{reset}       Limit recursive traversal depth\n");
-        fossil_io_printf("  {cyan}--human-readable{reset}        Display human-readable sizes\n");
-        return 0;
-    }
 
     if (depth < 0)
         depth = SHOW_MAX_DEPTH;
@@ -406,8 +404,24 @@ int fossil_command_show(int is_test, int help, int all, int long_format,
         }
     }
 
-    result = show_scan_dir(".", all, long_format, human_readable, recursive,
-                           time, regex, size, type, depth, 0, is_test);
+    result = show_sublogic_scan_dir(".", all, long_format, human_readable, recursive,
+                                    time, regex, size, type, depth, 0, is_test);
     fossil_io_regex_free(regex);
     return result;
+}
+
+/**
+ * @brief Display files and directories in the requested form.
+ */
+int fossil_command_show(int is_test, int help, int all, int long_format,
+                        int human_readable, int recursive, int time, const char *match,
+                        const char *size, const char *type, int depth)
+{
+    if (help && !is_test) {
+        show_subhelp_output();
+        return 0;
+    }
+
+    return show_internal_impl(is_test, all, long_format, human_readable,
+                              recursive, time, match, size, type, depth);
 }

@@ -16,15 +16,7 @@
 #endif
 
 #include "fossil/code/delete.h"
-
-/**
- * @brief Delete files or directories while keeping safety behavior enabled by default.
- *        -h / --help shows usage; -r / --recursive enables directory deletion.
- *        -f / --force, -i / --interactive, -t / --trash, -w / --wipe, and
- *        -s / --shred control confirmation and removal method.
- *        -o / --older-than and -l / --larger-than provide age and size filters;
- *        -e / --empty deletes or processes empty targets.
- */
+#include "fossil/code/tui.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,18 +43,12 @@
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
-#ifndef O_NOFOLLOW
-#define O_NOFOLLOW 0
-#endif
-#ifndef O_CLOEXEC
-#define O_CLOEXEC 0
-#endif
 #ifndef AT_FDCWD
 #define AT_FDCWD (-100)
 #endif
 #endif
 
-static void delete_usage(void)
+static void delete_subhelp_output(void)
 {
     fossil_io_puts("{blue,bold}Usage:{reset} fossil delete [options] <path> [...]\n"
                    "  {cyan}-h, --help{reset}                 Show this help\n"
@@ -79,7 +65,7 @@ static void delete_usage(void)
                    "  journals, snapshots, or devices that remap or cache writes.");
 }
 
-static double delete_parse_number(const char *text)
+static double delete_sublogic_parse_number(const char *text)
 {
     char *end;
     double value;
@@ -101,7 +87,7 @@ static double delete_parse_number(const char *text)
     return value;
 }
 
-static double delete_parse_seconds(const char *text)
+static double delete_sublogic_parse_seconds(const char *text)
 {
     char *end;
     double value;
@@ -125,28 +111,28 @@ static double delete_parse_seconds(const char *text)
     return value;
 }
 
-static int delete_dir_is_empty(const char *path);
+static int delete_sublogic_dir_is_empty(const char *path);
 
-static int delete_passes_filters(const char *path, const char *older_than,
-                                 const char *larger_than, int empty)
+static int delete_sublogic_passes_filters(const char *path, const char *older_than,
+                                          const char *larger_than, int empty)
 {
     fossil_io_filesys_obj_t obj;
     if (fossil_io_filesys_stat(path, &obj) != 0)
         return 0;
 
     if (older_than) {
-        double seconds = delete_parse_seconds(older_than);
+        double seconds = delete_sublogic_parse_seconds(older_than);
         if (seconds >= 0.0 && difftime(time(NULL), obj.modified_at) < seconds)
             return 0;
     }
     if (larger_than) {
-        double bytes = delete_parse_number(larger_than);
+        double bytes = delete_sublogic_parse_number(larger_than);
         if (bytes >= 0.0 && (double)obj.size <= bytes)
             return 0;
     }
     if (empty) {
         if (obj.type == FOSSIL_FILESYS_TYPE_DIR) {
-            if (!delete_dir_is_empty(path))
+            if (!delete_sublogic_dir_is_empty(path))
                 return 0;
         } else if (obj.size != 0) {
             return 0;
@@ -155,7 +141,7 @@ static int delete_passes_filters(const char *path, const char *older_than,
     return 1;
 }
 
-static int delete_dir_is_empty(const char *path)
+static int delete_sublogic_dir_is_empty(const char *path)
 {
     fossil_io_filesys_obj_t entry;
     size_t count = 0;
@@ -163,7 +149,7 @@ static int delete_dir_is_empty(const char *path)
 }
 
 #ifndef _WIN32
-static int delete_path_matches(const char *path, const struct stat *expected)
+static int delete_sublogic_path_matches(const char *path, const struct stat *expected)
 {
     struct stat current;
     if (lstat(path, &current) != 0 || S_ISLNK(current.st_mode))
@@ -174,15 +160,20 @@ static int delete_path_matches(const char *path, const struct stat *expected)
 
 static int delete_confirm(const char *path, int force, int interactive)
 {
-    char answer[8];
+    char prompt[640];
+
     if (force)
         return 1;
     if (!interactive)
         return 1;
-    fossil_io_printf("{yellow}Delete '{reset}{cyan}%s{reset}{yellow}'? [y/N]{reset} ", path);
-    if (!fgets(answer, sizeof(answer), stdin))
-        return 0;
-    return answer[0] == 'y' || answer[0] == 'Y';
+
+    /* Fossil Fi menu on TTY; fgets fallback via shark_tui_confirm. */
+    shark_tui_show_danger(path);
+    if (path && *path)
+        snprintf(prompt, sizeof(prompt), "Delete '%s'?", path);
+    else
+        snprintf(prompt, sizeof(prompt), "Delete selected path?");
+    return shark_tui_confirm(prompt, 0);
 }
 
 static int delete_shred_file(const char *path, int pass_count)
@@ -238,7 +229,7 @@ static int delete_shred_file(const char *path, int pass_count)
     size_t i;
 
     if (lstat(path, &expected) != 0 || !S_ISREG(expected.st_mode) ||
-        !delete_path_matches(path, &expected))
+        !delete_sublogic_path_matches(path, &expected))
         return -1;
     fd = open(path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0)
@@ -466,16 +457,16 @@ static int delete_path(const char *path, int recursive, int force, int interacti
     if (fossil_io_filesys_stat(path, &obj) != 0)
         return fossil_io_filesys_exists(path) == 0 ? 0 : -1;
 
-    if (!delete_passes_filters(path, older_than, larger_than, empty))
+    if (!delete_sublogic_passes_filters(path, older_than, larger_than, empty))
         return 0;
-    if (obj.type == FOSSIL_FILESYS_TYPE_DIR && empty && !delete_dir_is_empty(path))
+    if (obj.type == FOSSIL_FILESYS_TYPE_DIR && empty && !delete_sublogic_dir_is_empty(path))
         return 0;
 
     if (trash) {
         if (!delete_confirm(path, force, interactive))
             return 0;
 #ifndef _WIN32
-        if (!delete_path_matches(path, &original))
+        if (!delete_sublogic_path_matches(path, &original))
             return -1;
 #endif
         return delete_trash_path(path) == 0 ? 0 : -1;
@@ -484,15 +475,15 @@ static int delete_path(const char *path, int recursive, int force, int interacti
     if (obj.type == FOSSIL_FILESYS_TYPE_DIR) {
         if (!recursive)
 #ifndef _WIN32
-            return delete_path_matches(path, &original) && delete_dir_is_empty(path)
+            return delete_sublogic_path_matches(path, &original) && delete_sublogic_dir_is_empty(path)
                        ? fossil_io_filesys_remove(path, false) : -1;
 #else
-            return delete_dir_is_empty(path) ? fossil_io_filesys_remove(path, false) : -1;
+            return delete_sublogic_dir_is_empty(path) ? fossil_io_filesys_remove(path, false) : -1;
 #endif
         if (!delete_confirm(path, force, interactive))
             return 0;
 #ifndef _WIN32
-        if (!delete_path_matches(path, &original))
+        if (!delete_sublogic_path_matches(path, &original))
             return -1;
 #endif
         return fossil_io_filesys_remove(path, true);
@@ -501,7 +492,7 @@ static int delete_path(const char *path, int recursive, int force, int interacti
     if (!delete_confirm(path, force, interactive))
         return 0;
 #ifndef _WIN32
-    if (!delete_path_matches(path, &original))
+    if (!delete_sublogic_path_matches(path, &original))
         return -1;
 #endif
     if (wipe || shred) {
@@ -511,7 +502,7 @@ static int delete_path(const char *path, int recursive, int force, int interacti
     (void)wipe;
     (void)shred;
 #ifndef _WIN32
-    if (!delete_path_matches(path, &original))
+    if (!delete_sublogic_path_matches(path, &original))
         return -1;
 #endif
     return fossil_io_filesys_remove(path, false);
@@ -528,7 +519,7 @@ int fossil_command_delete(int is_test, int help, int recursive, int force,
 
     if (help) {
         if (!is_test)
-            delete_usage();
+            delete_subhelp_output();
         return 0;
     }
 
@@ -644,7 +635,7 @@ int fossil_command_delete(int is_test, int help, int recursive, int force,
             continue;
         if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             if (!is_test)
-                delete_usage();
+                delete_subhelp_output();
             continue;
         }
         if (strcmp(arg, "-r") == 0 || strcmp(arg, "--recursive") == 0 ||

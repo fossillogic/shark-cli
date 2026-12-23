@@ -40,6 +40,7 @@
 #include "show.h"
 #include "split.h"
 #include "swap.h"
+#include "tui.h"
 #include "undo.h"
 
 #endif /* FOSSIL_APP_COMMANDS_H */

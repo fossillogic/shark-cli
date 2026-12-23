@@ -12,6 +12,7 @@
  * -----------------------------------------------------------------------------
  */
 #include "fossil/code/archive.h"
+#include "fossil/fi/widget.h"
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -20,7 +21,7 @@
 #include <windows.h>
 #endif
 
-static void archive_print_help(int is_test) {
+static void archive_subhelp_output(int is_test) {
     if (is_test)
         return;
 
@@ -35,7 +36,7 @@ static void archive_print_help(int is_test) {
     fossil_io_printf("  {cyan}-X, --exclude <path>{reset}   Exclude a matching path\n");
 }
 
-static void archive_normalize_path(char *path) {
+static void archive_sublogic_normalize_path(char *path) {
     char *cursor = path;
 
     while (*cursor) {
@@ -50,7 +51,7 @@ static void archive_normalize_path(char *path) {
     }
 }
 
-static fossil_io_archive_type_t archive_type_from_path(const char *path) {
+static fossil_io_archive_type_t archive_sublogic_type_from_path(const char *path) {
     fossil_io_archive_type_t detected = fossil_io_archive_get_type(path);
     if (detected != FOSSIL_IO_ARCHIVE_UNKNOWN)
         return detected;
@@ -79,7 +80,7 @@ static fossil_io_archive_type_t archive_type_from_path(const char *path) {
     return FOSSIL_IO_ARCHIVE_TAR;
 }
 
-static fossil_io_archive_compression_t archive_compression_level(const char *compress) {
+static fossil_io_archive_compression_t archive_sublogic_compression_level(const char *compress) {
     int level;
 
     if (!compress || !*compress)
@@ -96,13 +97,13 @@ static fossil_io_archive_compression_t archive_compression_level(const char *com
     return FOSSIL_IO_COMPRESSION_MAXIMUM;
 }
 
-int fossil_command_archive(int is_test, int help, int create, int extract,
-                           int list, const char *file, int progress, const char *compress,
-                           const char *exclude) {
+static int archive_internal_impl(int is_test, int help, int create, int extract,
+                                 int list, const char *file, int progress,
+                                 const char *compress, const char *exclude) {
     char archive_path[FOSSIL_FILESYS_MAX_PATH];
 
     if (help) {
-        archive_print_help(is_test);
+        archive_subhelp_output(is_test);
         return 0;
     }
 
@@ -125,7 +126,7 @@ int fossil_command_archive(int is_test, int help, int create, int extract,
         return 1;
     }
     memcpy(archive_path, file, fossil_io_cstring_length(file) + 1);
-    archive_normalize_path(archive_path);
+    archive_sublogic_normalize_path(archive_path);
 
     if (compress && *compress) {
         if (!fossil_io_cstring_iequals(compress, "gzip") &&
@@ -137,10 +138,10 @@ int fossil_command_archive(int is_test, int help, int create, int extract,
 
     if (list) {
         fossil_io_archive_t *archive;
-        fossil_io_archive_type_t type = archive_type_from_path(archive_path);
+        fossil_io_archive_type_t type = archive_sublogic_type_from_path(archive_path);
 
         if (progress)
-            fossil_io_puts("Listing archive...");
+            fossil_fi_widget_show_progress(0);
         archive = fossil_io_archive_open(archive_path, type, FOSSIL_IO_ARCHIVE_READ,
                                          FOSSIL_IO_COMPRESSION_NONE);
         if (!archive) {
@@ -149,6 +150,8 @@ int fossil_command_archive(int is_test, int help, int create, int extract,
         }
         fossil_io_archive_print(archive);
         fossil_io_archive_close(archive);
+        if (progress)
+            fossil_fi_widget_show_progress(100);
         return 0;
     }
 
@@ -162,12 +165,12 @@ int fossil_command_archive(int is_test, int help, int create, int extract,
 
     {
         fossil_io_archive_t *archive;
-        fossil_io_archive_type_t type = archive_type_from_path(archive_path);
+        fossil_io_archive_type_t type = archive_sublogic_type_from_path(archive_path);
 
         if (progress)
-            fossil_io_puts("Creating archive...");
+            fossil_fi_widget_show_progress(0);
         archive = fossil_io_archive_create(archive_path, type,
-                                           archive_compression_level(compress));
+                                           archive_sublogic_compression_level(compress));
         if (!archive) {
             fossil_io_fprintf(FOSSIL_STDERR, "archive: unable to create archive\n");
             return 1;
@@ -187,11 +190,20 @@ int fossil_command_archive(int is_test, int help, int create, int extract,
                 return 1;
             }
             memcpy(exclude_path, exclude, fossil_io_cstring_length(exclude) + 1);
-            archive_normalize_path(exclude_path);
+            archive_sublogic_normalize_path(exclude_path);
             fossil_io_archive_remove(archive, exclude_path);
         }
 
         fossil_io_archive_close(archive);
+        if (progress)
+            fossil_fi_widget_show_progress(100);
         return 0;
     }
+}
+
+int fossil_command_archive(int is_test, int help, int create, int extract,
+                           int list, const char *file, int progress, const char *compress,
+                           const char *exclude) {
+    return archive_internal_impl(is_test, help, create, extract, list, file,
+                                 progress, compress, exclude);
 }

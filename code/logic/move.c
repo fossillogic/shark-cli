@@ -16,7 +16,6 @@
 #endif
 
 #include "fossil/code/move.h"
-#include "fossil/io/regex.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +33,20 @@
 #define O_NOFOLLOW 0
 #endif
 #endif
+
+static int fossil_move_subhelp_output(int is_test)
+{
+    if (!is_test) {
+        fossil_io_printf("{blue,bold}Usage:{reset} fossil move [options] SOURCE DESTINATION\n");
+        fossil_io_printf("  {cyan}-f, --force{reset}       Replace existing destinations without prompting\n");
+        fossil_io_printf("  {cyan}-i, --interactive{reset} Prompt before replacing\n");
+        fossil_io_printf("  {cyan}-b, --backup{reset}      Create a backup of an existing destination\n");
+        fossil_io_printf("  {cyan}-a, --atomic{reset}      Perform the move with rename semantics\n");
+        fossil_io_printf("  {cyan}-P, --progress{reset}    Report moved paths\n");
+        fossil_io_printf("  {cyan}-x, --exclude{reset}     Exclude matching paths\n");
+    }
+    return 0;
+}
 
 static void fossil_move_memory_free(void *ptr)
 {
@@ -278,26 +291,10 @@ static char **fossil_move_argv(int *count)
  *        -b / --backup creates a backup; -a / --atomic enables atomic operation.
  *        -P / --progress reports progress; -x / --exclude excludes matching paths.
  */
-int fossil_command_move(int is_test, int help, int force, int interactive,
-                        int backup, int atomic, int progress, const char *exclude)
+static int fossil_move_internal_impl(int is_test, int force, int interactive,
+                                     int backup, int atomic, int progress,
+                                     const char *exclude)
 {
-    if (help) {
-        if (!is_test) {
-            fossil_io_printf("{blue,bold}Usage:{reset} fossil move [options] SOURCE DESTINATION\n");
-            fossil_io_printf("  {cyan}-f, --force{reset}       Replace existing destinations without prompting\n");
-            fossil_io_printf("  {cyan}-i, --interactive{reset} Prompt before replacing\n");
-            fossil_io_printf("  {cyan}-b, --backup{reset}      Create a backup of an existing destination\n");
-            fossil_io_printf("  {cyan}-a, --atomic{reset}      Perform the move with rename semantics\n");
-            fossil_io_printf("  {cyan}-P, --progress{reset}    Report moved paths\n");
-            fossil_io_printf("  {cyan}-x, --exclude{reset}     Exclude matching paths\n");
-        }
-        return 0;
-    }
-
-    /* Test mode validates option selection only; it must not inspect the
-     * process command line or perform filesystem operations. */
-    if (is_test) return 0;
-
 #ifdef _WIN32
     {
         wchar_t **argv;
@@ -382,7 +379,7 @@ int fossil_command_move(int is_test, int help, int force, int interactive,
             if (rc == 0) fossil_move_remove(src_path);
         }
         if (rc == 0 && progress && !is_test)
-            fossil_io_printf("{cyan}moving:{reset} %s -> %s\n", src_path, dst_path);
+            fossil_io_fprintf(FOSSIL_STDERR, "moving: %s -> %s\n", src_path, dst_path);
         fossil_move_memory_free(src_path); fossil_move_memory_free(dst_path); fossil_move_free_argv(argv);
         return rc == 0 ? 0 : 1;
     }
@@ -458,7 +455,7 @@ int fossil_command_move(int is_test, int help, int force, int interactive,
 
         if (atomic || fossil_move_is_dir(src) == 0) {
             if (fossil_io_filesys_move(src, dst) == 0) {
-                if (progress && !is_test) fossil_io_printf("{cyan}moving:{reset} %s -> %s\n", src, dst);
+                if (progress && !is_test) fossil_io_fprintf(FOSSIL_STDERR, "moving: %s -> %s\n", src, dst);
             } else if (!atomic && fossil_move_is_dir(src)) {
                 if (fossil_move_copy_dir(src, dst, exclude, progress && !is_test) != 0) {
                     if (!is_test) fossil_io_printf("{red}move: failed to copy directory{reset}\n");
@@ -471,7 +468,7 @@ int fossil_command_move(int is_test, int help, int force, int interactive,
                     fossil_move_memory_free(argv[0]); fossil_move_memory_free(argv); return 1;
                 }
                 fossil_move_remove(src);
-                if (progress && !is_test) fossil_io_printf("{cyan}moving:{reset} %s -> %s\n", src, dst);
+                if (progress && !is_test) fossil_io_fprintf(FOSSIL_STDERR, "moving: %s -> %s\n", src, dst);
             }
         } else {
             if (fossil_move_copy_dir(src, dst, exclude, progress && !is_test) != 0) {
@@ -485,4 +482,17 @@ int fossil_command_move(int is_test, int help, int force, int interactive,
         return 0;
     }
 #endif
+}
+
+int fossil_command_move(int is_test, int help, int force, int interactive,
+                        int backup, int atomic, int progress, const char *exclude)
+{
+    if (help) return fossil_move_subhelp_output(is_test);
+
+    /* Test mode validates option selection only; it must not inspect the
+     * process command line or perform filesystem operations. */
+    if (is_test) return 0;
+
+    return fossil_move_internal_impl(is_test, force, interactive, backup,
+                                     atomic, progress, exclude);
 }

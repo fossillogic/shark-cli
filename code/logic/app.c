@@ -80,6 +80,8 @@ void show_commands(char *app_name)
     fossil_io_printf("{cyan}  split      Split files or directories{reset}\n");
     fossil_io_printf("{cyan}              Short: -h, -l, -n, -b, -p, -r{reset}\n");
     fossil_io_printf("{cyan}              Long: --help, --testing, --lines, --number, --bytes, --prefix, --recursive{reset}\n");
+    fossil_io_printf("{cyan}  tui         Open the interactive command palette{reset}\n");
+    fossil_io_printf("{cyan}              Short: -h  |  Long: --help{reset}\n");
     exit(FOSSIL_IO_SUCCESS);
 }
 
@@ -194,7 +196,7 @@ bool app_entry(int argc, char **argv)
     const char *valid_commands[] = {
         "help", "show", "copy", "move", "swap", "delete", "create", "merge",
         "search", "archive", "dedupe", "undo", "rename",
-        "remove", "rewrite", "split",
+        "remove", "rewrite", "split", "tui",
         "--help", "--version", "--name", "--verbose", "--color", "--clear"};
     const int num_commands = sizeof(valid_commands) / sizeof(valid_commands[0]);
 
@@ -245,7 +247,7 @@ bool app_entry(int argc, char **argv)
                  arg_is(argv[i], NULL, "dedupe") || arg_is(argv[i], NULL, "undo") ||
                  arg_is(argv[i], NULL, "rename") ||
                  arg_is(argv[i], NULL, "remove") || arg_is(argv[i], NULL, "rewrite") ||
-                 arg_is(argv[i], NULL, "split"))
+                 arg_is(argv[i], NULL, "split") || arg_is(argv[i], NULL, "tui"))
         {
             const char *command = argv[i];
 
@@ -671,8 +673,19 @@ bool app_entry(int argc, char **argv)
                 }
                 fossil_command_splite(testing, help, lines, number, bytes, prefix, recursive);
             }
+            else if (arg_is(command, NULL, "tui"))
+            {
+                int help = 0;
+                for (int j = i + 1; j < argc; ++j)
+                {
+                    if (arg_is(argv[j], "-h", "--help"))
+                        help = 1;
+                }
+                fossil_command_tui(help, argv[0]);
+            }
             i = argc;
         }
+        //
         else
         {
             fossil_ti_reason_t reason = {0};

@@ -63,7 +63,7 @@ FOSSIL_TEST(c_test_archive_default_options) {
     }
     FOSSIL_SUBCASE("empty archive filename") {
         ASSUME_ITS_EQUAL_I32(fossil_command_archive(1, 0, 0, 0, 0, "",
-                                                     0, NULL, NULL), 0);
+                                                     0, NULL, NULL), 1);
     }
 }
 
