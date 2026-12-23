@@ -189,6 +189,89 @@ typedef struct help_topic_s {
  */
 static const help_topic_t help_topics[] = {
     {
+        {"suicide", "suicidal", "kill myself", "end my life", "self harm",
+         "hurt myself", "want to die", "don't want to live", "can't go on",
+         "no reason to live", "crisis", NULL},
+        "Immediate safety",
+        "I'm sorry you're going through this. If you may act on this urge, move away\n"
+        "from anything you could use to hurt yourself and contact local emergency\n"
+        "services now. Reach a trusted person and stay with them. In the U.S. or\n"
+        "Canada, call or text 988; elsewhere, use your local crisis line or\n"
+        "findahelpline.com. You deserve support from a real person right now.\n"
+        "I can stay practical and help with file tasks, but I cannot provide\n"
+        "emergency care or judge whether you are safe."
+    },
+    {
+        {"feature idea", "feature request", "suggest a feature", "new feature",
+         "bug", "bug report", "found a bug", "not working", "broken", "issue",
+         "problem", NULL},
+        "Feature ideas and bug reports",
+        "Please share what you expected to happen and what happened instead. For a bug,\n"
+        "include the Shark command, relevant output, and steps to reproduce it; for a\n"
+        "feature idea, describe the workflow it should improve and an example use case.\n"
+        "If you are in the Shark repository, you can report it or open a pull request\n"
+        "through the project's issue tracker. Avoid posting passwords, private files,\n"
+        "or other sensitive information."
+    },
+    {
+        {"do you feel", "can you feel", "have feelings", "your feelings",
+         "are you sentient", "are you conscious", "are you alive",
+         "do you have emotions", "emotions", "feeling", "feel", NULL},
+        "Feelings and self-awareness",
+        "I do not have subjective feelings, consciousness, or an inner emotional\n"
+        "life. I can recognize emotional language and respond thoughtfully, but\n"
+        "those responses are generated, not experienced.\n"
+        "If you are asking for support, say more in your own words: describe what\n"
+        "happened, what emotion feels strongest, or what would help next. If this\n"
+        "is a Shark question, I can help with practical file tasks too."
+    },
+    {
+        {"i feel", "i'm feeling", "i am feeling", "sad", "lonely", "anxious",
+         "stress", "overwhelmed", "depressed", "scared", "angry", NULL},
+        "Emotional support",
+        "That sounds difficult, and you do not have to solve everything at once.\n"
+        "Try naming what is hardest right now and choosing one small next step:\n"
+        "  - Take a short break or do a calming physical task\n"
+        "  - Contact someone you trust and tell them plainly what you need\n"
+        "  - If stress is tied to a task, make it smaller and handle it one step at a time\n"
+        "I am not a counselor or a replacement for professional care. If a feeling\n"
+        "is persistent, rapidly worsening, or affecting your safety, reach out to\n"
+        "a qualified professional or a trusted person today."
+    },
+    {
+        {"happy", "excited", "joy", "joyful", "love", "grateful", "proud",
+         "relieved", "calm", "bored", "hopeful", NULL},
+        "Positive or mixed feelings",
+        "It's okay to notice a positive or mixed feeling without having to explain it\n"
+        "perfectly. If this is something you want to celebrate or understand, tell me\n"
+        "what happened and whether you want encouragement, reflection, or practical help.\n"
+        "For Shark CLI, I can also help turn that energy into a concrete next step:\n"
+        "  {white}shark help --ask \"how do I organize or archive files?\"{reset}\n"
+        "  {white}shark help --ask \"how do I search for files?\"{reset}"
+    },
+    {
+        {"humor", "joke", "funny", "sarcasm", "sarcastic", "make me laugh",
+         "be funny", "have a sense of humor", NULL},
+        "Humor and sarcasm",
+        "Shark can keep its answers light, but it is designed for file operations,\n"
+        "not stand-up comedy. Try a practical aside such as:\n"
+        "  {white}shark help --ask \"how do I delete safely?\"{reset}\n"
+        "  {white}shark help --ask \"what is the difference between delete and remove?\"{reset}\n"
+        "For sarcastic or playful phrasing, use the same clear intent: describe the\n"
+        "task, and Shark will answer the underlying question."
+    },
+    {
+        {"politics", "political", "election", "government", "politician",
+         "religion", "religious", "god", "faith", "church", "ideology", NULL},
+        "Topic boundary",
+        "I can help with Shark CLI commands, but I do not take sides in political or\n"
+        "religious debates and cannot verify claims on those topics.\n"
+        "Ask about a file task instead, for example:\n"
+        "  {white}shark help --ask \"how do I safely organize or archive files?\"{reset}\n"
+        "  {white}shark help --ask \"how do I search for files?\"{reset}\n"
+        "This keeps the answer practical and focused on the CLI."
+    },
+    {
         {"safe delete", "delete safely", "delete files safely",
          "how to delete files", "trash", "shred", "wipe", "permanent",
          "recoverable", "recover delete", "restore deleted files", NULL},
