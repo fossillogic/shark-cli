@@ -107,6 +107,52 @@ static int shark_fi_session_resume(void)
     return shark_fi_session_begin();
 }
 
+
+/* -------------------------------------------------------------------------- */
+/* Color theme — primary cyan / accent blue (Fi 1.0.2 styles)                 */
+/* -------------------------------------------------------------------------- */
+
+static void shark_tui_style_title(fossil_fi_style_t *st)
+{
+    fossil_fi_style_reset(st);
+    st->fg = FOSSIL_FI_COLOR_BRIGHT_CYAN;
+    st->attrs |= FOSSIL_FI_ATTR_BOLD;
+}
+
+static void shark_tui_style_brand(fossil_fi_style_t *st)
+{
+    fossil_fi_style_reset(st);
+    st->fg = FOSSIL_FI_COLOR_BRIGHT_BLUE;
+    st->attrs |= FOSSIL_FI_ATTR_BOLD;
+}
+
+static void shark_tui_style_normal(fossil_fi_style_t *st)
+{
+    fossil_fi_style_reset(st);
+    st->fg = FOSSIL_FI_COLOR_CYAN;
+}
+
+static void shark_tui_style_focus(fossil_fi_style_t *st)
+{
+    fossil_fi_style_reset(st);
+    st->fg = FOSSIL_FI_COLOR_BRIGHT_WHITE;
+    st->bg = FOSSIL_FI_COLOR_BLUE;
+    st->attrs |= FOSSIL_FI_ATTR_BOLD;
+}
+
+static void shark_tui_style_dim(fossil_fi_style_t *st)
+{
+    fossil_fi_style_reset(st);
+    st->fg = FOSSIL_FI_COLOR_BRIGHT_BLACK;
+    st->attrs |= FOSSIL_FI_ATTR_DIM;
+}
+
+static void shark_tui_style_frame(fossil_fi_style_t *st)
+{
+    fossil_fi_style_reset(st);
+    st->fg = FOSSIL_FI_COLOR_BLUE;
+}
+
 /* -------------------------------------------------------------------------- */
 /* TTY + progress + confirm (public API)                                      */
 /* -------------------------------------------------------------------------- */
@@ -209,8 +255,7 @@ static int shark_tui_modal_dialog(const char *title, const char *message,
         fossil_fi_screen_clear(&g_session.screen, NULL);
         {
             fossil_fi_style_t st;
-            fossil_fi_style_reset(&st);
-            st.attrs |= FOSSIL_FI_ATTR_BOLD;
+            shark_tui_style_brand(&st);
             fossil_fi_screen_puts(&g_session.screen, 0, 2, "Shark", &st);
         }
         fossil_fi_widget_draw(&dlg, &g_session.screen);
@@ -332,7 +377,8 @@ static int shark_tui_modal_prompt(const char *message, const char *def,
  * Full-screen list picker (arrow keys + Enter / Esc).
  * Returns selected index or -1.
  */
-static int shark_tui_modal_pick(const char *title, const char **labels, int count)
+static int shark_tui_modal_pick(const char *title,
+                                const char *const *labels, int count)
 {
     fossil_fi_event_t ev;
     int selected = 0;
@@ -359,7 +405,8 @@ static int shark_tui_modal_pick(const char *title, const char **labels, int coun
 
     if (!g_session.active) {
         if (shark_fi_session_begin() != 0)
-            return fossil_fi_widget_display_menu(title, labels, count);
+            return fossil_fi_widget_display_menu(title,
+                                                  (const char **)labels, count);
         own_session = 1;
     }
 
@@ -379,13 +426,10 @@ static int shark_tui_modal_pick(const char *title, const char **labels, int coun
         if (selected >= top + list_h)
             top = selected - list_h + 1;
 
-        fossil_fi_style_reset(&normal);
-        fossil_fi_style_reset(&focus);
-        fossil_fi_style_reset(&dim);
-        fossil_fi_style_reset(&bold);
-        focus.attrs |= FOSSIL_FI_ATTR_REVERSE | FOSSIL_FI_ATTR_BOLD;
-        dim.attrs |= FOSSIL_FI_ATTR_DIM;
-        bold.attrs |= FOSSIL_FI_ATTR_BOLD;
+        shark_tui_style_normal(&normal);
+        shark_tui_style_focus(&focus);
+        shark_tui_style_dim(&dim);
+        shark_tui_style_title(&bold);
 
         fossil_fi_screen_clear(&g_session.screen, NULL);
 
@@ -394,8 +438,12 @@ static int shark_tui_modal_pick(const char *title, const char **labels, int coun
         frame.y = 0;
         frame.width = cols;
         frame.height = rows;
-        fossil_fi_widget_draw_frame_ex(&g_session.screen, &frame, &normal,
-                                       FOSSIL_FI_FRAME_DOUBLE, true);
+        {
+            fossil_fi_style_t frame_st;
+            shark_tui_style_frame(&frame_st);
+            fossil_fi_widget_draw_frame_ex(&g_session.screen, &frame, &frame_st,
+                                           FOSSIL_FI_FRAME_DOUBLE, true);
+        }
 
         fossil_fi_screen_puts(&g_session.screen, 1, 2,
                               title ? title : "Choose", &bold);
@@ -409,8 +457,20 @@ static int shark_tui_modal_pick(const char *title, const char **labels, int coun
             fossil_fi_screen_puts(&g_session.screen, list_top + i, 2, line, st);
         }
 
-        fossil_fi_screen_puts(&g_session.screen, rows - 2, 2,
-                              "Up/Down move  Enter select  Esc cancel", &dim);
+        {
+            fossil_fi_widget_t status;
+            int sy = rows > 1 ? rows - 2 : 0;
+            memset(&status, 0, sizeof(status));
+            if (fossil_fi_widget_statusbar_create(
+                    &status, 1, sy, cols > 4 ? cols - 2 : cols,
+                    "Fi 1.0.2 | arrows move | Enter select | Esc/q cancel") == 0) {
+                fossil_fi_widget_draw(&status, &g_session.screen);
+                fossil_fi_widget_destroy(&status);
+            } else {
+                fossil_fi_screen_puts(&g_session.screen, sy, 2,
+                    "Up/Down  Enter  Esc/q", &dim);
+            }
+        }
         fossil_fi_screen_refresh(&g_session.screen);
 
         if (!fossil_fi_event_wait(&g_session.term, &ev, -1))
@@ -521,7 +581,7 @@ static int shark_tui_read_line(const char *prompt, char *out, size_t out_sz)
     return shark_tui_modal_prompt(prompt, "", out, out_sz);
 }
 
-static int shark_tui_pick(const char *prompt, const char **labels, int count)
+static int shark_tui_pick(const char *prompt, const char *const *labels, int count)
 {
     return shark_tui_modal_pick(prompt, labels, count);
 }
@@ -689,6 +749,443 @@ static int shark_tui_need_paths(shark_tui_argv_t *a, const char *prompt, int min
     }
 }
 
+
+/* -------------------------------------------------------------------------- */
+/* Scrollable text / list viewer (show results, ask answers)                  */
+/* -------------------------------------------------------------------------- */
+
+#define SHARK_TUI_VIEW_MAX 512
+
+static void shark_tui_view_lines(const char *title, char **lines, int count)
+{
+    fossil_fi_event_t ev;
+    int selected = 0;
+    int top = 0;
+    int own_session = 0;
+
+    if (count < 0)
+        count = 0;
+
+    if (!shark_tui_available()) {
+        int i;
+        fossil_io_printf("{blue,bold}%s{reset}\n", title ? title : "Results");
+        for (i = 0; i < count; ++i)
+            fossil_io_printf("%s\n", lines[i] ? lines[i] : "");
+        return;
+    }
+
+    if (!g_session.active) {
+        if (shark_fi_session_begin() != 0) {
+            int i;
+            for (i = 0; i < count; ++i)
+                fossil_io_printf("%s\n", lines[i] ? lines[i] : "");
+            return;
+        }
+        own_session = 1;
+    }
+
+    for (;;) {
+        int rows = g_session.screen.rows;
+        int cols = g_session.screen.cols;
+        int list_top = 2;
+        int list_h = rows - 4;
+        int i;
+        fossil_fi_style_t normal, focus, dim, bold;
+        fossil_fi_widget_t frame;
+        fossil_fi_widget_t status;
+
+        if (list_h < 3)
+            list_h = 3;
+        if (selected < top)
+            top = selected;
+        if (count > 0 && selected >= top + list_h)
+            top = selected - list_h + 1;
+        if (top < 0)
+            top = 0;
+
+        shark_tui_style_normal(&normal);
+        shark_tui_style_focus(&focus);
+        shark_tui_style_dim(&dim);
+        shark_tui_style_title(&bold);
+
+        fossil_fi_screen_clear(&g_session.screen, NULL);
+        memset(&frame, 0, sizeof(frame));
+        frame.x = 0;
+        frame.y = 0;
+        frame.width = cols;
+        frame.height = rows;
+        {
+            fossil_fi_style_t frame_st;
+            shark_tui_style_frame(&frame_st);
+            fossil_fi_widget_draw_frame_ex(&g_session.screen, &frame, &frame_st,
+                                           FOSSIL_FI_FRAME_DOUBLE, true);
+        }
+        fossil_fi_screen_puts(&g_session.screen, 1, 2,
+                              title ? title : "View", &bold);
+
+        if (count == 0) {
+            fossil_fi_screen_puts(&g_session.screen, list_top, 2,
+                                  "(empty)", &dim);
+        } else {
+            for (i = 0; i < list_h && (top + i) < count; ++i) {
+                int idx = top + i;
+                char line[256];
+                const fossil_fi_style_t *st =
+                    (idx == selected) ? &focus : &normal;
+                snprintf(line, sizeof(line), " %s ",
+                         lines[idx] ? lines[idx] : "");
+                if ((int)strlen(line) > cols - 4 && cols > 8)
+                    line[cols - 4] = '\0';
+                fossil_fi_screen_puts(&g_session.screen, list_top + i, 2,
+                                      line, st);
+            }
+        }
+
+        memset(&status, 0, sizeof(status));
+        if (fossil_fi_widget_statusbar_create(
+                &status, 1, rows > 1 ? rows - 2 : 0,
+                cols > 4 ? cols - 2 : cols,
+                "Up/Down scroll  PgUp/PgDn  Enter/Esc close") == 0) {
+            fossil_fi_widget_draw(&status, &g_session.screen);
+            fossil_fi_widget_destroy(&status);
+        }
+
+        fossil_fi_screen_refresh(&g_session.screen);
+
+        if (!fossil_fi_event_wait(&g_session.term, &ev, -1))
+            continue;
+        if (ev.type != FOSSIL_FI_EVENT_KEY)
+            continue;
+
+        switch (ev.data.key.key) {
+        case FOSSIL_FI_KEY_UP:
+            if (selected > 0)
+                --selected;
+            break;
+        case FOSSIL_FI_KEY_DOWN:
+            if (count > 0 && selected + 1 < count)
+                ++selected;
+            break;
+        case FOSSIL_FI_KEY_HOME:
+            selected = 0;
+            break;
+        case FOSSIL_FI_KEY_END:
+            selected = count > 0 ? count - 1 : 0;
+            break;
+        case FOSSIL_FI_KEY_PAGEUP:
+            selected -= list_h;
+            if (selected < 0)
+                selected = 0;
+            break;
+        case FOSSIL_FI_KEY_PAGEDOWN:
+            selected += list_h;
+            if (selected >= count)
+                selected = count > 0 ? count - 1 : 0;
+            break;
+        case FOSSIL_FI_KEY_ENTER:
+        case FOSSIL_FI_KEY_ESC:
+            if (own_session)
+                shark_fi_session_end();
+            return;
+        case FOSSIL_FI_KEY_CHAR:
+            if (ev.data.key.codepoint == (uint32_t)'q' ||
+                ev.data.key.codepoint == (uint32_t)'Q') {
+                if (own_session)
+                    shark_fi_session_end();
+                return;
+            }
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+static void shark_tui_view_text(const char *title, const char *body)
+{
+    char *lines[SHARK_TUI_VIEW_MAX];
+    char storage[SHARK_TUI_VIEW_MAX][256];
+    int count = 0;
+    const char *p = body ? body : "";
+    const char *start = p;
+
+    while (*p && count < SHARK_TUI_VIEW_MAX) {
+        if (*p == '\n') {
+            size_t n = (size_t)(p - start);
+            if (n >= sizeof(storage[0]))
+                n = sizeof(storage[0]) - 1;
+            memcpy(storage[count], start, n);
+            storage[count][n] = '\0';
+            lines[count] = storage[count];
+            ++count;
+            start = p + 1;
+        }
+        ++p;
+    }
+    if (start < p && count < SHARK_TUI_VIEW_MAX) {
+        size_t n = (size_t)(p - start);
+        if (n >= sizeof(storage[0]))
+            n = sizeof(storage[0]) - 1;
+        memcpy(storage[count], start, n);
+        storage[count][n] = '\0';
+        lines[count] = storage[count];
+        ++count;
+    }
+    shark_tui_view_lines(title, lines, count);
+}
+
+/** In-TUI directory listing for show. */
+static int shark_tui_view_show_path(const char *path, int all, int long_fmt)
+{
+    fossil_io_filesys_obj_t objects[256];
+    size_t listed = 0;
+    char *lines[SHARK_TUI_VIEW_MAX];
+    char storage[SHARK_TUI_VIEW_MAX][256];
+    int count = 0;
+    size_t i;
+    char title[128];
+    const char *dir = path && *path ? path : ".";
+
+    snprintf(title, sizeof(title), "show  %s", dir);
+
+    if (fossil_io_filesys_dir_list(dir, objects,
+                                   sizeof(objects) / sizeof(objects[0]),
+                                   &listed) != 0) {
+        snprintf(storage[0], sizeof(storage[0]),
+                 "Cannot list directory: %s", dir);
+        lines[0] = storage[0];
+        shark_tui_view_lines(title, lines, 1);
+        return 1;
+    }
+
+    for (i = 0; i < listed && count < SHARK_TUI_VIEW_MAX; ++i) {
+        const char *name = objects[i].path;
+        const char *base = name;
+        const char *slash;
+        int is_dir = (objects[i].type == FOSSIL_FILESYS_TYPE_DIR);
+        char size_buf[32];
+
+        for (slash = name; *slash; ++slash)
+            if (*slash == '/' || *slash == '\\')
+                base = slash + 1;
+
+        if (!all && base[0] == '.')
+            continue;
+
+        if (long_fmt) {
+            snprintf(size_buf, sizeof(size_buf), "%lld",
+                     (long long)objects[i].size);
+            snprintf(storage[count], sizeof(storage[count]),
+                     "%s  %10s  %.200s",
+                     is_dir ? "dir " : "file",
+                     size_buf,
+                     base[0] ? base : name);
+        } else {
+            snprintf(storage[count], sizeof(storage[count]), "%.254s%s",
+                     base[0] ? base : name,
+                     is_dir ? "/" : "");
+        }
+        lines[count] = storage[count];
+        ++count;
+    }
+
+    if (count == 0) {
+        snprintf(storage[0], sizeof(storage[0]), "(no entries)");
+        lines[0] = storage[0];
+        count = 1;
+    }
+
+    shark_tui_view_lines(title, lines, count);
+    return 0;
+}
+
+/* Lightweight ask topics for in-TUI answers (mirrors help assistant themes). */
+typedef struct {
+    const char *title;
+    const char *keywords; /* space-separated lowercase tokens */
+    const char *answer;
+} shark_tui_ask_topic_t;
+
+static const shark_tui_ask_topic_t shark_tui_ask_topics[] = {
+    {"Safe deletion", "delete remove trash safe shred wipe",
+     "Prefer shark delete --interactive or --trash.\n"
+     "Avoid --force on system paths; Safety Magic may block protected targets.\n"
+     "Recursive delete: shark delete PATH --recursive --interactive"},
+    {"Delete vs remove", "delete vs remove difference",
+     "delete is the primary safe-by-default removal command.\n"
+     "remove is a companion cleaner (trash/wipe/empty filters).\n"
+     "Both respect --interactive; prefer trash over permanent wipe."},
+    {"Show listings", "show list ls directory files",
+     "shark show PATH --long --human-readable\n"
+     "Hidden: --all   Recursive: --recursive\n"
+     "In TUI: Show wizard can open a scrollable Fi listing."},
+    {"Copy and move", "copy move backup progress",
+     "shark copy SRC DST --recursive --progress\n"
+     "shark move SRC DST --interactive --backup\n"
+     "Use --force only when you intend overwrites."},
+    {"Merge strategies", "merge strategy ours theirs union",
+     "shark merge SRC... DST --strategy recursive\n"
+     "Strategies: ours, theirs, union, skip, recursive\n"
+     "Preview conflicts with --interactive when unsure."},
+    {"Search", "search find name content",
+     "shark search --name '*.c' --recursive\n"
+     "shark search --content TODO PATH --ignore-case"},
+    {"Undo", "undo restore last",
+     "shark undo --list\n"
+     "shark undo --last --interactive\n"
+     "shark undo --file PATH"},
+    {"TUI", "tui interface menu fi",
+     "shark tui opens the Fossil Fi command palette.\n"
+     "Wizards collect flags, preview CLI, then run shark.\n"
+     "Show and Help ask/quiz can display results inside the TUI."},
+};
+
+
+static int shark_tui_icontains(const char *hay, const char *needle)
+{
+    size_t n, h, i, j;
+    if (!hay || !needle || !*needle)
+        return 0;
+    n = strlen(needle);
+    h = strlen(hay);
+    if (n > h)
+        return 0;
+    for (i = 0; i + n <= h; ++i) {
+        for (j = 0; j < n; ++j) {
+            char a = hay[i + j];
+            char b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b)
+                break;
+        }
+        if (j == n)
+            return 1;
+    }
+    return 0;
+}
+
+static int shark_tui_ask_score(const shark_tui_ask_topic_t *t, const char *q)
+{
+    char buf[256];
+    char *tok;
+    int score = 0;
+    if (!t || !q)
+        return 0;
+    snprintf(buf, sizeof(buf), "%s", t->keywords);
+    for (tok = strtok(buf, " "); tok; tok = strtok(NULL, " ")) {
+        if (shark_tui_icontains(q, tok))
+            score += 2;
+    }
+    if (shark_tui_icontains(q, t->title))
+        score += 3;
+    return score;
+}
+
+static int shark_tui_view_ask(void)
+{
+    char question[SHARK_TUI_LINE_LEN];
+    int best = 0, best_score = -1;
+    int i, n;
+    char body[2048];
+
+    if (shark_tui_read_line("Your question:", question, sizeof(question)) != 0)
+        return 0;
+
+    n = (int)(sizeof(shark_tui_ask_topics) / sizeof(shark_tui_ask_topics[0]));
+    for (i = 0; i < n; ++i) {
+        int s = shark_tui_ask_score(&shark_tui_ask_topics[i], question);
+        if (s > best_score) {
+            best_score = s;
+            best = i;
+        }
+    }
+
+    if (best_score <= 0) {
+        snprintf(body, sizeof(body),
+                 "Question: %.850s\n\n"
+                 "No strong topic match.\n"
+                 "Try naming a command (delete, show, copy, merge…)\n"
+                 "or run: shark help --ask \"%.850s\"\n"
+                 "or: shark help --examples",
+                 question, question);
+    } else {
+        snprintf(body, sizeof(body),
+                 "Question: %s\n\n"
+                 "%s\n\n"
+                 "%s",
+                 question,
+                 shark_tui_ask_topics[best].title,
+                 shark_tui_ask_topics[best].answer);
+    }
+    shark_tui_view_text("Help — ask", body);
+    return 0;
+}
+
+typedef struct {
+    const char *question;
+    const char *choices[4];
+    int correct; /* 0-3 */
+    const char *explain;
+} shark_tui_quiz_item_t;
+
+static const shark_tui_quiz_item_t shark_tui_quiz_bank[] = {
+    {"Which flag enables interactive confirms?",
+     {"--force", "--interactive", "--quiet", "--all"}, 1,
+     "--interactive prompts before destructive actions."},
+    {"Preferred safer delete option?",
+     {"--force", "--shred only", "--trash", "--empty always"}, 2,
+     "--trash moves items aside when the platform supports it."},
+    {"Merge strategy that keeps destination on conflict?",
+     {"theirs", "ours", "union", "skip"}, 1,
+     "ours keeps the destination file when paths conflict."},
+    {"How does shark tui run most file engines?",
+     {"In-process only", "Re-exec shark with a full argv", "Via shell system()", "Only dry-run"}, 1,
+     "Wizards re-exec shark so /proc cmdline parsers still see operands."},
+    {"Which help mode answers free-form questions?",
+     {"--examples", "--quiz", "--ask", "--verbose"}, 2,
+     "shark help --ask \"your question\" (or the TUI Ask view)."},
+};
+
+static int shark_tui_view_quiz(void)
+{
+    int i, n, score = 0;
+    char *lines[16];
+    char storage[16][96];
+    int line_count = 0;
+
+    n = (int)(sizeof(shark_tui_quiz_bank) / sizeof(shark_tui_quiz_bank[0]));
+    for (i = 0; i < n; ++i) {
+        const shark_tui_quiz_item_t *q = &shark_tui_quiz_bank[i];
+        char prompt[320];
+        int choice;
+
+        snprintf(prompt, sizeof(prompt), "Q%d: %s", i + 1, q->question);
+        choice = shark_tui_pick(prompt, q->choices, 4);
+        if (choice < 0)
+            break;
+        if (choice == q->correct) {
+            ++score;
+            shark_tui_modal_dialog("Quiz", "Correct.", FOSSIL_FI_DIALOG_OK);
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof(msg), "Not quite.\n%s", q->explain);
+            shark_tui_modal_dialog("Quiz", msg, FOSSIL_FI_DIALOG_OK);
+        }
+    }
+
+    snprintf(storage[0], sizeof(storage[0]), "Score: %d / %d", score, n);
+    lines[0] = storage[0];
+    line_count = 1;
+    if (score == n) {
+        snprintf(storage[1], sizeof(storage[1]), "Perfect — try shark help --quiz <command>");
+        lines[1] = storage[1];
+        line_count = 2;
+    }
+    shark_tui_view_lines("Quiz results", lines, line_count);
+    return 0;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Wizards                                                                    */
 /* -------------------------------------------------------------------------- */
@@ -696,25 +1193,80 @@ static int shark_tui_need_paths(shark_tui_argv_t *a, const char *prompt, int min
 static int wizard_help(const char *argv0)
 {
     shark_tui_argv_t a;
-    const char *topics[] = {
-        "General help", "show", "search", "copy", "move", "delete",
-        "merge", "archive", "undo", "rename", "Cancel"
+    const char *modes[] = {
+        "General help (CLI)",
+        "Examples for a command (CLI)",
+        "Ask — TUI answer view",
+        "Quiz — TUI multiple choice",
+        "Ask via CLI (--ask)",
+        "Quiz via CLI (--quiz)",
+        "Cancel"
     };
-    int c = shark_tui_pick("help — topic", topics, 11);
-    if (c < 0 || c == 10)
+    const char *topics[] = {
+        "show", "search", "copy", "move", "delete", "create", "merge",
+        "archive", "dedupe", "undo", "rename", "remove", "rewrite",
+        "split", "swap", "tui"
+    };
+    int mode = shark_tui_pick("help — mode", modes, 7);
+    int topic;
+
+    if (mode < 0 || mode == 6)
         return 0;
+
+    if (mode == 2)
+        return shark_tui_view_ask();
+    if (mode == 3)
+        return shark_tui_view_quiz();
+
     shark_tui_argv_init(&a, argv0);
     shark_tui_argv_push(&a, "help");
-    if (c > 0)
-        shark_tui_argv_push(&a, topics[c]);
+
+    if (mode == 0)
+        return shark_tui_run_argv(&a, 0);
+
+    if (mode == 5) {
+        shark_tui_argv_push(&a, "--quiz");
+        return shark_tui_run_argv(&a, 0);
+    }
+
+    topic = shark_tui_pick("help — command", topics,
+                           (int)(sizeof(topics) / sizeof(topics[0])));
+    if (topic < 0)
+        return 0;
+
+    shark_tui_argv_push(&a, topics[topic]);
+    if (mode == 1)
+        shark_tui_argv_push(&a, "--examples");
+    else if (mode == 4)
+        shark_tui_argv_push(&a, "--ask");
     return shark_tui_run_argv(&a, 0);
 }
 
 static int wizard_show(const char *argv0)
 {
     shark_tui_argv_t a;
-    int long_fmt = 0, human = 1, all = 0, recursive = 0, classify = 0;
+    int long_fmt = 0, human = 1, all = 0, recursive = 0;
     int editing = 1;
+    const char *modes[] = {
+        "Browse path in TUI",
+        "Configure flags then run CLI show",
+        "Cancel"
+    };
+    int mode = shark_tui_pick("show — mode", modes, 3);
+
+    if (mode < 0 || mode == 2)
+        return 0;
+
+    if (mode == 0) {
+        char path[SHARK_TUI_ARG_LEN];
+        all = shark_tui_toggle("--all (hidden)", all);
+        long_fmt = shark_tui_toggle("--long", long_fmt);
+        if (shark_tui_read_line("Directory path (blank=.):", path, sizeof(path)) != 0)
+            snprintf(path, sizeof(path), ".");
+        if (!path[0])
+            snprintf(path, sizeof(path), ".");
+        return shark_tui_view_show_path(path, all, long_fmt);
+    }
 
     shark_tui_argv_init(&a, argv0);
     shark_tui_argv_push(&a, "show");
@@ -722,31 +1274,30 @@ static int wizard_show(const char *argv0)
     while (editing) {
         const char *items[] = {
             "Toggle --long",
-            "Toggle --human",
+            "Toggle --human-readable",
             "Toggle --all",
             "Toggle --recursive",
-            "Toggle --classify",
-            "Add path(s) and run",
+            "Add path(s) and run CLI",
             "Cancel"
         };
-        int c = shark_tui_pick("show — options", items, 7);
-        if (c < 0 || c == 6)
+        int c = shark_tui_pick("show — options", items, 6);
+        if (c < 0 || c == 5)
             return 0;
         switch (c) {
         case 0: long_fmt = shark_tui_toggle("--long", long_fmt); break;
-        case 1: human = shark_tui_toggle("--human", human); break;
+        case 1: human = shark_tui_toggle("--human-readable", human); break;
         case 2: all = shark_tui_toggle("--all", all); break;
         case 3: recursive = shark_tui_toggle("--recursive", recursive); break;
-        case 4: classify = shark_tui_toggle("--classify", classify); break;
-        case 5: editing = 0; break;
+        case 4:
+            editing = 0;
+            break;
         }
     }
 
     shark_tui_argv_push_flag(&a, long_fmt, "--long");
-    shark_tui_argv_push_flag(&a, human, "--human");
+    shark_tui_argv_push_flag(&a, human, "--human-readable");
     shark_tui_argv_push_flag(&a, all, "--all");
     shark_tui_argv_push_flag(&a, recursive, "--recursive");
-    shark_tui_argv_push_flag(&a, classify, "--classify");
     if (shark_tui_need_paths(&a, "Paths (optional)", 0) != 0)
         return 0;
     return shark_tui_run_argv(&a, 0);
@@ -1165,6 +1716,348 @@ static int wizard_rename(const char *argv0)
     return shark_tui_run_argv(&a, 1);
 }
 
+static int wizard_create(const char *argv0)
+{
+    shark_tui_argv_t a;
+    int parents = 0;
+    char type[SHARK_TUI_ARG_LEN] = {0};
+    char mode[SHARK_TUI_ARG_LEN] = {0};
+    int editing = 1;
+
+    shark_tui_argv_init(&a, argv0);
+    shark_tui_argv_push(&a, "create");
+
+    while (editing) {
+        const char *items[] = {
+            "Toggle --parents",
+            "Set --type (file|dir)",
+            "Set --mode (octal)",
+            "Add path(s) and run",
+            "Cancel"
+        };
+        int c = shark_tui_pick("create — options", items, 5);
+        if (c < 0 || c == 4)
+            return 0;
+        switch (c) {
+        case 0: parents = shark_tui_toggle("--parents", parents); break;
+        case 1:
+            if (shark_tui_read_line("--type:", type, sizeof(type)) != 0)
+                type[0] = '\0';
+            break;
+        case 2:
+            if (shark_tui_read_line("--mode:", mode, sizeof(mode)) != 0)
+                mode[0] = '\0';
+            break;
+        case 3:
+            editing = 0;
+            break;
+        }
+    }
+
+    shark_tui_argv_push_flag(&a, parents, "--parents");
+    if (type[0]) {
+        shark_tui_argv_push(&a, "--type");
+        shark_tui_argv_push(&a, type);
+    }
+    if (mode[0]) {
+        shark_tui_argv_push(&a, "--mode");
+        shark_tui_argv_push(&a, mode);
+    }
+    if (shark_tui_need_paths(&a, "Paths to create", 1) != 0)
+        return 0;
+    return shark_tui_run_argv(&a, 0);
+}
+
+static int wizard_swap(const char *argv0)
+{
+    shark_tui_argv_t a;
+    int force = 0, interactive = 1, backup = 0, atomic = 1, no_cross = 0;
+    char temp[SHARK_TUI_ARG_LEN] = {0};
+    char left[SHARK_TUI_ARG_LEN];
+    char right[SHARK_TUI_ARG_LEN];
+    int editing = 1;
+
+    shark_tui_argv_init(&a, argv0);
+    shark_tui_argv_push(&a, "swap");
+
+    while (editing) {
+        const char *items[] = {
+            "Toggle --force",
+            "Toggle --interactive",
+            "Toggle --backup",
+            "Toggle --atomic",
+            "Toggle --no-cross-device",
+            "Set --temp DIR",
+            "Set two paths and run",
+            "Cancel"
+        };
+        int c = shark_tui_pick("swap — options", items, 8);
+        if (c < 0 || c == 7)
+            return 0;
+        switch (c) {
+        case 0: force = shark_tui_toggle("--force", force); break;
+        case 1: interactive = shark_tui_toggle("--interactive", interactive); break;
+        case 2: backup = shark_tui_toggle("--backup", backup); break;
+        case 3: atomic = shark_tui_toggle("--atomic", atomic); break;
+        case 4: no_cross = shark_tui_toggle("--no-cross-device", no_cross); break;
+        case 5:
+            if (shark_tui_read_line("--temp:", temp, sizeof(temp)) != 0)
+                temp[0] = '\0';
+            break;
+        case 6:
+            editing = 0;
+            break;
+        }
+    }
+
+    shark_tui_argv_push_flag(&a, force, "--force");
+    shark_tui_argv_push_flag(&a, interactive, "--interactive");
+    shark_tui_argv_push_flag(&a, backup, "--backup");
+    shark_tui_argv_push_flag(&a, atomic, "--atomic");
+    shark_tui_argv_push_flag(&a, no_cross, "--no-cross-device");
+    if (temp[0]) {
+        shark_tui_argv_push(&a, "--temp");
+        shark_tui_argv_push(&a, temp);
+    }
+    if (shark_tui_read_line("Path A:", left, sizeof(left)) != 0)
+        return 0;
+    if (shark_tui_read_line("Path B:", right, sizeof(right)) != 0)
+        return 0;
+    shark_tui_argv_push(&a, left);
+    shark_tui_argv_push(&a, right);
+    return shark_tui_run_argv(&a, 1);
+}
+
+static int wizard_remove(const char *argv0)
+{
+    shark_tui_argv_t a;
+    int recursive = 0, force = 0, interactive = 1;
+    int trash = 0, wipe = 0, empty = 0;
+    char larger[SHARK_TUI_ARG_LEN] = {0};
+    int editing = 1;
+
+    shark_tui_argv_init(&a, argv0);
+    shark_tui_argv_push(&a, "remove");
+
+    while (editing) {
+        const char *items[] = {
+            "Toggle --recursive",
+            "Toggle --force",
+            "Toggle --interactive",
+            "Toggle --trash",
+            "Toggle --wipe",
+            "Toggle --empty",
+            "Set --larger-than SPEC",
+            "Add path(s) and run",
+            "Cancel"
+        };
+        int c = shark_tui_pick("remove — options", items, 9);
+        if (c < 0 || c == 8)
+            return 0;
+        switch (c) {
+        case 0: recursive = shark_tui_toggle("--recursive", recursive); break;
+        case 1: force = shark_tui_toggle("--force", force); break;
+        case 2: interactive = shark_tui_toggle("--interactive", interactive); break;
+        case 3: trash = shark_tui_toggle("--trash", trash); break;
+        case 4: wipe = shark_tui_toggle("--wipe", wipe); break;
+        case 5: empty = shark_tui_toggle("--empty", empty); break;
+        case 6:
+            if (shark_tui_read_line("--larger-than:", larger, sizeof(larger)) != 0)
+                larger[0] = '\0';
+            break;
+        case 7:
+            editing = 0;
+            break;
+        }
+    }
+
+    if (force && interactive) {
+        fossil_io_puts("{yellow}note:{reset} --force disables prompts; turning interactive off.");
+        interactive = 0;
+    }
+
+    shark_tui_argv_push_flag(&a, recursive, "--recursive");
+    shark_tui_argv_push_flag(&a, force, "--force");
+    shark_tui_argv_push_flag(&a, interactive, "--interactive");
+    shark_tui_argv_push_flag(&a, trash, "--trash");
+    shark_tui_argv_push_flag(&a, wipe, "--wipe");
+    shark_tui_argv_push_flag(&a, empty, "--empty");
+    if (larger[0]) {
+        shark_tui_argv_push(&a, "--larger-than");
+        shark_tui_argv_push(&a, larger);
+    }
+    if (shark_tui_need_paths(&a, "Paths to remove", 1) != 0)
+        return 0;
+    return shark_tui_run_argv(&a, 1);
+}
+
+static int wizard_rewrite(const char *argv0)
+{
+    shark_tui_argv_t a;
+    int append = 0, backup = 1, force = 0, permissions = 0;
+    char encoding[SHARK_TUI_ARG_LEN] = {0};
+    int editing = 1;
+
+    shark_tui_argv_init(&a, argv0);
+    shark_tui_argv_push(&a, "rewrite");
+
+    while (editing) {
+        const char *items[] = {
+            "Toggle --append",
+            "Toggle --backup",
+            "Toggle --force",
+            "Toggle --permissions",
+            "Set --encoding NAME",
+            "Add path(s) and run",
+            "Cancel"
+        };
+        int c = shark_tui_pick("rewrite — options", items, 7);
+        if (c < 0 || c == 6)
+            return 0;
+        switch (c) {
+        case 0: append = shark_tui_toggle("--append", append); break;
+        case 1: backup = shark_tui_toggle("--backup", backup); break;
+        case 2: force = shark_tui_toggle("--force", force); break;
+        case 3: permissions = shark_tui_toggle("--permissions", permissions); break;
+        case 4:
+            if (shark_tui_read_line("--encoding:", encoding, sizeof(encoding)) != 0)
+                encoding[0] = '\0';
+            break;
+        case 5:
+            editing = 0;
+            break;
+        }
+    }
+
+    shark_tui_argv_push_flag(&a, append, "--append");
+    shark_tui_argv_push_flag(&a, backup, "--backup");
+    shark_tui_argv_push_flag(&a, force, "--force");
+    shark_tui_argv_push_flag(&a, permissions, "--permissions");
+    if (encoding[0]) {
+        shark_tui_argv_push(&a, "--encoding");
+        shark_tui_argv_push(&a, encoding);
+    }
+    if (shark_tui_need_paths(&a, "Files to rewrite", 1) != 0)
+        return 0;
+    return shark_tui_run_argv(&a, 1);
+}
+
+static int wizard_split(const char *argv0)
+{
+    shark_tui_argv_t a;
+    int number = 0, recursive = 0;
+    char lines[SHARK_TUI_ARG_LEN] = {0};
+    char bytes[SHARK_TUI_ARG_LEN] = {0};
+    char prefix[SHARK_TUI_ARG_LEN] = {0};
+    int editing = 1;
+
+    shark_tui_argv_init(&a, argv0);
+    shark_tui_argv_push(&a, "split");
+
+    while (editing) {
+        const char *items[] = {
+            "Set --lines N",
+            "Toggle --number",
+            "Set --bytes N",
+            "Set --prefix NAME",
+            "Toggle --recursive",
+            "Add path(s) and run",
+            "Cancel"
+        };
+        int c = shark_tui_pick("split — options", items, 7);
+        if (c < 0 || c == 6)
+            return 0;
+        switch (c) {
+        case 0:
+            if (shark_tui_read_line("--lines:", lines, sizeof(lines)) != 0)
+                lines[0] = '\0';
+            break;
+        case 1: number = shark_tui_toggle("--number", number); break;
+        case 2:
+            if (shark_tui_read_line("--bytes:", bytes, sizeof(bytes)) != 0)
+                bytes[0] = '\0';
+            break;
+        case 3:
+            if (shark_tui_read_line("--prefix:", prefix, sizeof(prefix)) != 0)
+                prefix[0] = '\0';
+            break;
+        case 4: recursive = shark_tui_toggle("--recursive", recursive); break;
+        case 5:
+            editing = 0;
+            break;
+        }
+    }
+
+    if (lines[0]) {
+        shark_tui_argv_push(&a, "--lines");
+        shark_tui_argv_push(&a, lines);
+    }
+    shark_tui_argv_push_flag(&a, number, "--number");
+    if (bytes[0]) {
+        shark_tui_argv_push(&a, "--bytes");
+        shark_tui_argv_push(&a, bytes);
+    }
+    if (prefix[0]) {
+        shark_tui_argv_push(&a, "--prefix");
+        shark_tui_argv_push(&a, prefix);
+    }
+    shark_tui_argv_push_flag(&a, recursive, "--recursive");
+    if (shark_tui_need_paths(&a, "Files to split", 1) != 0)
+        return 0;
+    return shark_tui_run_argv(&a, 1);
+}
+
+static int wizard_dedupe(const char *argv0)
+{
+    shark_tui_argv_t a;
+    int hash = 1, delete_files = 0, link = 0, interactive = 1;
+    char min_size[SHARK_TUI_ARG_LEN] = {0};
+    int editing = 1;
+
+    shark_tui_argv_init(&a, argv0);
+    shark_tui_argv_push(&a, "dedupe");
+
+    while (editing) {
+        const char *items[] = {
+            "Toggle --hash",
+            "Toggle --delete",
+            "Toggle --link",
+            "Toggle --interactive",
+            "Set --min-size SPEC",
+            "Add path(s) and run",
+            "Cancel"
+        };
+        int c = shark_tui_pick("dedupe — options", items, 7);
+        if (c < 0 || c == 6)
+            return 0;
+        switch (c) {
+        case 0: hash = shark_tui_toggle("--hash", hash); break;
+        case 1: delete_files = shark_tui_toggle("--delete", delete_files); break;
+        case 2: link = shark_tui_toggle("--link", link); break;
+        case 3: interactive = shark_tui_toggle("--interactive", interactive); break;
+        case 4:
+            if (shark_tui_read_line("--min-size:", min_size, sizeof(min_size)) != 0)
+                min_size[0] = '\0';
+            break;
+        case 5:
+            editing = 0;
+            break;
+        }
+    }
+
+    shark_tui_argv_push_flag(&a, hash, "--hash");
+    shark_tui_argv_push_flag(&a, delete_files, "--delete");
+    shark_tui_argv_push_flag(&a, link, "--link");
+    shark_tui_argv_push_flag(&a, interactive, "--interactive");
+    if (min_size[0]) {
+        shark_tui_argv_push(&a, "--min-size");
+        shark_tui_argv_push(&a, min_size);
+    }
+    if (shark_tui_need_paths(&a, "Roots to scan", 1) != 0)
+        return 0;
+    return shark_tui_run_argv(&a, delete_files ? 1 : 0);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Full-screen command palette                                                */
 /* -------------------------------------------------------------------------- */
@@ -1178,10 +2071,16 @@ static int shark_tui_palette(const char *argv0)
         "Copy",
         "Move",
         "Delete",
+        "Create",
         "Merge",
         "Archive",
+        "Dedupe",
         "Undo",
         "Rename",
+        "Remove",
+        "Rewrite",
+        "Split",
+        "Swap",
         "Quit"
     };
     static const int n = (int)(sizeof(labels) / sizeof(labels[0]));
@@ -1202,16 +2101,22 @@ static int shark_tui_palette(const char *argv0)
 
         /* Run wizard outside pure-draw loop state; session may suspend on exec. */
         switch (choice) {
-        case 0: wizard_help(argv0); break;
-        case 1: wizard_show(argv0); break;
-        case 2: wizard_search(argv0); break;
-        case 3: wizard_copy(argv0); break;
-        case 4: wizard_move(argv0); break;
-        case 5: wizard_delete(argv0); break;
-        case 6: wizard_merge(argv0); break;
-        case 7: wizard_archive(argv0); break;
-        case 8: wizard_undo(argv0); break;
-        case 9: wizard_rename(argv0); break;
+        case 0:  wizard_help(argv0); break;
+        case 1:  wizard_show(argv0); break;
+        case 2:  wizard_search(argv0); break;
+        case 3:  wizard_copy(argv0); break;
+        case 4:  wizard_move(argv0); break;
+        case 5:  wizard_delete(argv0); break;
+        case 6:  wizard_create(argv0); break;
+        case 7:  wizard_merge(argv0); break;
+        case 8:  wizard_archive(argv0); break;
+        case 9:  wizard_dedupe(argv0); break;
+        case 10: wizard_undo(argv0); break;
+        case 11: wizard_rename(argv0); break;
+        case 12: wizard_remove(argv0); break;
+        case 13: wizard_rewrite(argv0); break;
+        case 14: wizard_split(argv0); break;
+        case 15: wizard_swap(argv0); break;
         default: break;
         }
 
@@ -1229,7 +2134,7 @@ int fossil_command_tui(int help, const char *argv0)
         "  {cyan}-h, --help{reset}   Show this help\n"
         "\n"
         "{blue,bold}What works:{reset}\n"
-        "  Full-screen Fossil Fi palette with double-line frames.\n"
+        "  Full-screen Fossil Fi palette (cyan/blue theme, double-line frames).\n"
         "  Modal list pickers (arrows), dialogs, and text prompts.\n"
         "  Wizards for help, show, search, copy, move, delete,\n"
         "  merge, archive, undo, rename — flag toggles, path entry,\n"
@@ -1239,7 +2144,8 @@ int fossil_command_tui(int help, const char *argv0)
         "{blue,bold}Shared helpers (other commands):{reset}\n"
         "  shark_tui_progress / shark_tui_confirm / shark_tui_show_danger\n"
         "\n"
-        "{blue,bold}Requires:{reset} Fossil Fi v1.0.1+, interactive TTY\n";
+        "{blue,bold}Requires:{reset} Fossil Fi v1.0.2+, interactive TTY\n"
+        "{dim}Palette footer uses fossil_fi_widget_statusbar_create{reset}\n";
 
     if (help) {
         fossil_io_puts(usage);

@@ -48,6 +48,6 @@
 #endif
 
 #define FOSSIL_APP_NAME "Shark CLI"
-#define FOSSIL_APP_VERSION "0.1.1"
+#define FOSSIL_APP_VERSION "0.1.2"
 
 #endif /* FOSSIL_APP_CODE_H */
